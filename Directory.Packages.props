@@ -28,7 +28,7 @@
       0.50.1 are limited to GZip seek rewind and RAR5 async-corruption fixes with no public API
       changes. Future automatic updates remain subject to the cooldown.
     -->
-    <PackageVersion Include="SharpCompress" Version="0.50.10" />
+    <PackageVersion Include="SharpCompress" Version="0.50.12" />
 
     <!-- Cli -->
     <PackageVersion Include="Spectre.Console" Version="0.57.2" />
