@@ -101,7 +101,6 @@ public sealed partial class NsisProbe : IExeFormatProbe
                     DisplayName = displayName,
                     Publisher = publisher,
                     DisplayVersion = displayVersion,
-                    ProductCode = productCode,
                 },
             ];
         }

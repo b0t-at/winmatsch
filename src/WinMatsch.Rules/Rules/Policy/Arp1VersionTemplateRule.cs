@@ -36,6 +36,12 @@ public sealed class Arp1VersionTemplateRule : IRule
         string? oldVersion = context.Previous?.Installer.PackageVersion?.Value;
         string? newVersion = manifest.PackageVersion?.Value;
 
+        // What each shape declared before the refresh: an ARP entry repeating that code names the
+        // same product and follows it, any other entry (e.g. a wrapped MSI) does not.
+        string? declaredRootCode = manifest.ProductCode;
+        string?[] declaredCodes =
+            [.. (manifest.Installers ?? []).Select(installer => installer.ProductCode ?? declaredRootCode)];
+
         // Declared installer identity (ProductCode/PackageFamilyName) is re-derived from fresh
         // analysis evidence whenever it is available, independent of whether the declared
         // package version string changed. A rebuilt installer (e.g. a re-signed MSIX) can carry
@@ -67,7 +73,7 @@ public sealed class Arp1VersionTemplateRule : IRule
 
         if (manifest.AppsAndFeaturesEntries is { } rootEntries)
         {
-            ProcessEntries(context, rootEntries, oldVersion, newVersion, installerIndex: null, analysisEntries: null, analysisProductCode: null, previousEntries: PreviousRootEntries(context));
+            ProcessEntries(context, rootEntries, oldVersion, newVersion, installerIndex: null, analysisEntries: null, new(declaredRootCode, manifest.ProductCode, Analyzed: null), previousEntries: PreviousRootEntries(context));
         }
 
         if (manifest.Installers is not { } installers)
@@ -111,7 +117,7 @@ public sealed class Arp1VersionTemplateRule : IRule
                 newVersion,
                 i,
                 analysisEntries,
-                analysisInstaller?.ProductCode,
+                new(declaredCodes[i], installer.ProductCode ?? manifest.ProductCode, analysisInstaller?.ProductCode),
                 previousMatch?.AppsAndFeaturesEntries);
         }
     }
@@ -160,7 +166,7 @@ public sealed class Arp1VersionTemplateRule : IRule
         string newVersion,
         int? installerIndex,
         IReadOnlyList<AppsAndFeaturesEntry>? analysisEntries,
-        string? analysisProductCode,
+        ProductCodeRefresh productCode,
         List<AppsAndFeaturesEntry>? previousEntries)
     {
         string location = installerIndex is { } index ? $"Installers[{index}]" : "root";
@@ -184,7 +190,8 @@ public sealed class Arp1VersionTemplateRule : IRule
             entry.ProductCode = RefreshProductCode(
                 context,
                 entry.ProductCode,
-                analysisEntry?.ProductCode ?? (entries.Count == 1 ? analysisProductCode : null),
+                analysisEntry?.ProductCode
+                    ?? InstallerProductCodeFor(entry, entries.Count, productCode, oldVersion, newVersion),
                 oldVersion,
                 newVersion,
                 location,
@@ -206,6 +213,44 @@ public sealed class Arp1VersionTemplateRule : IRule
             ReviewStaticValue(context, entry.DisplayVersion, previousEntries, oldVersion, newVersion, location, "DisplayVersion", static p => p.DisplayVersion);
         }
     }
+
+    /// <summary>
+    /// The installer-level code an ARP entry should carry, or null when it names another product.
+    /// An entry that repeated the declared code keeps repeating it. A sole entry embedding the
+    /// previous version takes the analyzed code, which beats templating the version into it.
+    /// </summary>
+    private static string? InstallerProductCodeFor(
+        AppsAndFeaturesEntry entry,
+        int entryCount,
+        ProductCodeRefresh productCode,
+        string oldVersion,
+        string newVersion)
+    {
+        if (entry.ProductCode is not { } current)
+        {
+            return null;
+        }
+
+        string templated = TemplateProductCode(current, oldVersion, newVersion);
+        bool embedsOldVersion = !string.Equals(templated, current, StringComparison.Ordinal);
+        if (productCode.Declared is { } declared
+            && IsSameProductCode(current, declared)
+            && !(embedsOldVersion && string.Equals(productCode.Refreshed, templated, StringComparison.Ordinal)))
+        {
+            return productCode.Refreshed;
+        }
+
+        // Without evidence the caller templates the entry itself, which records it as such.
+        return entryCount == 1 && embedsOldVersion ? productCode.Analyzed : null;
+    }
+
+    /// <summary>
+    /// Whether two spellings name one product: registry key names ignore case, and WM0006
+    /// braces GUIDs that some installers (electron-builder) register without braces.
+    /// </summary>
+    private static bool IsSameProductCode(string left, string right)
+        => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+            || (Guid.TryParse(left, out Guid leftGuid) && Guid.TryParse(right, out Guid rightGuid) && leftGuid == rightGuid);
 
     private static AppsAndFeaturesEntry? FindAnalysisArpEntry(
         AppsAndFeaturesEntry current,
@@ -290,13 +335,13 @@ public sealed class Arp1VersionTemplateRule : IRule
             .. inheriting
                 .Select(static item => item.Analyzed)
                 .OfType<string>()
-                .Where(static code => !string.IsNullOrWhiteSpace(code))
-                .Distinct(StringComparer.Ordinal),
+                .Where(static code => !string.IsNullOrWhiteSpace(code)),
         ];
-        bool allAnalyzed = inheriting.All(static item => !string.IsNullOrWhiteSpace(item.Analyzed));
-        if (analyzed.Length == 0
-            || (analyzed.Length == 1
-                && (allAnalyzed || string.Equals(analyzed[0], TemplateProductCode(root, oldVersion, newVersion), StringComparison.Ordinal))))
+        bool agree = analyzed.All(code => IsSameProductCode(code, analyzed[0]))
+            && (analyzed.Length == 0
+                || analyzed.Length == inheriting.Length
+                || IsSameProductCode(analyzed[0], TemplateProductCode(root, oldVersion, newVersion)));
+        if (agree)
         {
             manifest.ProductCode = RefreshProductCode(
                 context,
@@ -531,4 +576,7 @@ public sealed class Arp1VersionTemplateRule : IRule
         => context.AddFinding(this, RuleSeverity.Warning,
             $"{field} '{value}' was carried verbatim from the previous version and embeds a version-looking token that could not be templated; review whether it is static or stale.",
             location);
+
+    /// <summary>An installer's (or the root's) effective ProductCode before and after the refresh, and its evidence.</summary>
+    private readonly record struct ProductCodeRefresh(string? Declared, string? Refreshed, string? Analyzed);
 }

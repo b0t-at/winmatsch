@@ -479,4 +479,101 @@ public class Arp1VersionTemplateRuleTests
         RuleFinding finding = Assert.Single(context.Findings);
         Assert.Contains("ProductCode 'App 9.9.9' was carried verbatim", finding.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(InstallerType.Wix, DetectedInstallerFormat.Burn, "{33333333-3333-3333-3333-333333333333}")]
+    [InlineData(InstallerType.Msi, DetectedInstallerFormat.Nullsoft, "Wrapper")]
+    public void An_arp_entry_for_an_inner_msi_does_not_take_the_wrapper_product_code(
+        InstallerType innerType,
+        DetectedInstallerFormat format,
+        string wrapperCode)
+    {
+        const string innerCode = "{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}";
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0");
+        Installer installer = current.Installer.Installers![0];
+        installer.ProductCode = "{11111111-1111-1111-1111-111111111111}";
+        installer.AppsAndFeaturesEntries =
+            [new AppsAndFeaturesEntry { ProductCode = innerCode, InstallerType = innerType }];
+        InstallerEvidence evidence = ProductCodeEvidence(installer, wrapperCode);
+        evidence = new InstallerEvidence
+        {
+            InstallerUrl = evidence.InstallerUrl,
+            Analysis = new InstallerAnalysis { Format = format, Installers = evidence.Analysis!.Installers },
+        };
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous, evidence: [evidence]);
+
+        _rule.Apply(context);
+
+        Assert.Equal(wrapperCode, installer.ProductCode);
+        Assert.Equal(innerCode, installer.AppsAndFeaturesEntries[0].ProductCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_arp_entry_that_mirrored_the_product_code_follows_its_refresh(bool atRoot)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0");
+        Installer installer = current.Installer.Installers![0];
+        InstallerFieldsBase declaring = atRoot ? current.Installer : installer;
+        declaring.ProductCode = "OldKey";
+        declaring.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = "OldKey" }];
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(installer, "NewKey")]);
+
+        _rule.Apply(context);
+
+        Assert.Equal("NewKey", declaring.ProductCode);
+        Assert.Equal("NewKey", declaring.AppsAndFeaturesEntries[0].ProductCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_foreign_version_shared_with_the_arp_entry_is_reported_once(bool atRoot)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0");
+        InstallerFieldsBase declaring = atRoot ? current.Installer : current.Installer.Installers![0];
+        declaring.ProductCode = "App 9.9.9";
+        declaring.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = "App 9.9.9" }];
+        previous.Installer.ProductCode = "App 9.9.9";
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous);
+
+        _rule.Apply(context);
+
+        Assert.Single(context.Findings);
+    }
+
+    [Theory]
+    [InlineData("notepad++", "Notepad++", "NOTEPAD++")] // Registry key names ignore case.
+    [InlineData("{0B6DBA6D-DD72-5279-B091-FCF82CFAFC54}", "0b6dba6d-dd72-5279-b091-fcf82cfafc54", null)] // WM0006 braces.
+    public void Spelling_differences_of_one_product_code_do_not_split_the_root(string root, string first, string? second)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate(root, installerCount: 2);
+        List<Installer> installers = current.Installer.Installers!;
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(installers[0], first), ProductCodeEvidence(installers[1], second)]);
+
+        _rule.Apply(context);
+
+        Assert.Equal(first, current.Installer.ProductCode);
+        Assert.All(installers, static installer => Assert.Null(installer.ProductCode));
+    }
+
+    [Fact]
+    public void A_mirrored_arp_entry_templated_without_evidence_is_not_recorded_as_analysis()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("qpdf 12.3.2");
+        current.Installer.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = "qpdf 12.3.2" }];
+
+        ManifestContext context = PolicyTestSupport.RunViaPipeline(_rule, current, RuleMode.Apply, previous);
+
+        Assert.Equal("qpdf 12.4.2", current.Installer.AppsAndFeaturesEntries[0].ProductCode);
+        Assert.Equal(2, context.Changes.Count);
+        Assert.All(context.Changes, static change => Assert.Equal(RuleChangeConfidence.Medium, change.Confidence));
+    }
 }

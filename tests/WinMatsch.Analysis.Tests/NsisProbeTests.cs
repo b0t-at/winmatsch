@@ -541,7 +541,6 @@ public class NsisProbeTests
 
         Installer installer = Assert.Single(analysis!.Installers);
         Assert.Equal("Contoso App", installer.ProductCode);
-        Assert.Equal("Contoso App", Assert.Single(installer.AppsAndFeaturesEntries!).ProductCode);
     }
 
     [Theory]
@@ -585,7 +584,6 @@ public class NsisProbeTests
 
         Installer installer = Assert.Single(analysis!.Installers);
         Assert.Null(installer.ProductCode);
-        Assert.Null(Assert.Single(installer.AppsAndFeaturesEntries!).ProductCode);
     }
 
     [Fact]
