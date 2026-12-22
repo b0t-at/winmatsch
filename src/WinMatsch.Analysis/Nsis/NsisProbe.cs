@@ -12,7 +12,9 @@ namespace WinMatsch.Analysis.Nsis;
 /// The installer header is decompressed (<see cref="NsisCompression"/>), its instructions are
 /// scanned for the registry writes NSIS scripts use to register their Apps &amp; Features
 /// entry — <c>WriteRegStr ... "...\CurrentVersion\Uninstall\..." "DisplayName|DisplayVersion|
-/// Publisher" ...</c> (<c>EW_WRITEREG</c>, opcode 51 in NSIS 3 release builds) — and the
+/// Publisher" ...</c> (<c>EW_WRITEREG</c>, opcode 51 in NSIS 3 release builds). The name of
+/// that uninstall key is the ProductCode WinGet correlates on; it is claimed only when the
+/// script leaves no doubt about it (<see cref="GetProductCode"/>). The
 /// header's default install directory decides the scope: <c>$PROGRAMFILES</c>-family folders
 /// mean a per-machine install, the user-profile folders a per-user one. NSIS stubs are always
 /// x86; the architecture is promoted to x64 when the script targets the 64-bit Program Files
@@ -32,6 +34,9 @@ public sealed partial class NsisProbe : IExeFormatProbe
     private const int KeyWow6464Key = 0x0100;
 
     private const string UninstallKeyFragment = @"\CurrentVersion\Uninstall\";
+
+    /// <summary>The manifest schema's ProductCode limit, which is also the registry's key-name limit.</summary>
+    private const int MaxProductCodeLength = 255;
 
     /// <summary>
     /// Returns the installer's analysis, or null when the executable's overlay has no NSIS
@@ -61,7 +66,7 @@ public sealed partial class NsisProbe : IExeFormatProbe
         var strings = new NsisStringReader(header);
 
         string? installDirectory = strings.Read(header.InstallDirectoryPtr);
-        (Dictionary<string, string> arpValues, bool regView64) = ScanEntries(header, strings);
+        (Dictionary<string, string> arpValues, string? productCode, bool regView64) = ScanEntries(header, strings);
         Architecture architecture = GetArchitecture(
             peFile,
             installDirectory,
@@ -80,6 +85,7 @@ public sealed partial class NsisProbe : IExeFormatProbe
             InstallerType = InstallerType.Nullsoft,
             Scope = GetScope(installDirectory),
             ElevationRequirement = peFile.RequestedElevation,
+            ProductCode = productCode,
             InstallerLocale = header.LanguageTableCount == 1
                 && header.GetFirstLangTable() is { } langTable
                 ? Lcid.ToLanguageTag(langTable.LanguageId)
@@ -95,6 +101,7 @@ public sealed partial class NsisProbe : IExeFormatProbe
                     DisplayName = displayName,
                     Publisher = publisher,
                     DisplayVersion = displayVersion,
+                    ProductCode = productCode,
                 },
             ];
         }
@@ -165,15 +172,17 @@ public sealed partial class NsisProbe : IExeFormatProbe
 
     /// <summary>
     /// Scans the instructions for REG_SZ writes to an uninstall key, collecting the values
-    /// WinGet matches ARP entries on (a later write wins, like execution would), and for
-    /// <c>SetRegView 64</c>. Registry root and view are ignored for harvesting: HKLM, HKCU
+    /// WinGet matches ARP entries on (a later write wins, like execution would) and the name of
+    /// the key itself, and for <c>SetRegView 64</c>. Registry root and view are ignored for harvesting: HKLM, HKCU
     /// and SHCTX uninstall keys all feed Apps &amp; Features.
     /// </summary>
-    private static (Dictionary<string, string> ArpValues, bool RegView64) ScanEntries(
+    private static (Dictionary<string, string> ArpValues, string? ProductCode, bool RegView64) ScanEntries(
         NsisHeader header,
         NsisStringReader strings)
     {
         var arpValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var displayNameKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var runtimeValueKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool regView64 = false;
         for (int i = 0; i < header.EntryCount; i++)
         {
@@ -206,6 +215,15 @@ public sealed partial class NsisProbe : IExeFormatProbe
                     }
 
                     string? valueName = strings.Read(entry.Parm2);
+                    if (valueName is "DisplayName")
+                    {
+                        displayNameKeys.Add(key);
+                    }
+                    else if (valueName is not null && valueName.Contains('$'))
+                    {
+                        runtimeValueKeys.Add(key);
+                    }
+
                     if (valueName is "DisplayName" or "DisplayVersion" or "Publisher"
                         && strings.Read(entry.Parm3) is { } value)
                     {
@@ -219,7 +237,42 @@ public sealed partial class NsisProbe : IExeFormatProbe
             }
         }
 
-        return (arpValues, regView64);
+        return (arpValues, GetProductCode(displayNameKeys, runtimeValueKeys, header.IsUnicode), regView64);
+    }
+
+    /// <summary>
+    /// The name of the uninstall key the installer registers, or null unless exactly one key
+    /// qualifies and its name is fully known. Windows lists only keys that carry a
+    /// <c>DisplayName</c>, so a key written with that literal value name is preferred. Failing
+    /// that, a key whose value names are computed at run time qualifies: CPack funnels every
+    /// value through one <c>WriteRegStr ... "$1" "$0"</c> helper.
+    /// </summary>
+    private static string? GetProductCode(
+        HashSet<string> displayNameKeys,
+        HashSet<string> runtimeValueKeys,
+        bool isUnicode)
+    {
+        HashSet<string> candidates = displayNameKeys.Count > 0 ? displayNameKeys : runtimeValueKeys;
+        if (candidates.Count != 1)
+        {
+            return null;
+        }
+
+        string key = candidates.First();
+        int nameStart = key.IndexOf(UninstallKeyFragment, StringComparison.OrdinalIgnoreCase) + UninstallKeyFragment.Length;
+        string name = key[nameStart..];
+
+        // A '$' is a variable only known at run time and a '\' a subkey, which is not an ARP
+        // entry. ANSI builds record no code page, and NSIS 2 variable codes (252-255) decode
+        // to high characters there, so only ASCII names are trustworthy in them.
+        return name.Length is > 0 and <= MaxProductCodeLength
+            && !string.IsNullOrWhiteSpace(name)
+            && !name.Contains('$')
+            && !name.Contains('\\')
+            && !name.Any(char.IsControl)
+            && (isUnicode || name.All(char.IsAscii))
+                ? name
+                : null;
     }
 
     /// <summary>

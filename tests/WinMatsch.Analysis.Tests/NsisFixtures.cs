@@ -95,7 +95,11 @@ internal static class NsisFixtures
     }
 
     /// <summary>One WriteReg instruction; type REG_SZ is what WriteRegStr compiles to.</summary>
-    public sealed record RegWrite(int Root, IReadOnlyList<Token> Key, string ValueName, IReadOnlyList<Token> Value, int Type = RegSz);
+    public sealed record RegWrite(int Root, IReadOnlyList<Token> Key, string ValueName, IReadOnlyList<Token> Value, int Type = RegSz)
+    {
+        /// <summary>Replaces <see cref="ValueName"/> when the script computes the name at run time.</summary>
+        public IReadOnlyList<Token>? ValueNameTokens { get; init; }
+    }
 
     /// <summary>Builds the complete installer image: stub PE, padding, first header, archive.</summary>
     public static byte[] BuildInstaller(Options? options = null)
@@ -135,7 +139,7 @@ internal static class NsisFixtures
                 EwWriteReg,
                 write.Root,
                 strings.Add(write.Key),
-                strings.Add([Token.Lit(write.ValueName)]),
+                strings.Add(write.ValueNameTokens ?? [Token.Lit(write.ValueName)]),
                 strings.Add(write.Value),
                 write.Type,
                 RegSz,

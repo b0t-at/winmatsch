@@ -312,4 +312,171 @@ public class Arp1VersionTemplateRuleTests
         Assert.Empty(context.Changes);
         Assert.Empty(context.Findings);
     }
+
+    private static InstallerEvidence ProductCodeEvidence(Installer installer, string? productCode)
+        => new()
+        {
+            InstallerUrl = installer.InstallerUrl!,
+            Analysis = new InstallerAnalysis
+            {
+                Format = DetectedInstallerFormat.Nullsoft,
+                Installers = [new Installer { ProductCode = productCode }],
+            },
+        };
+
+    private static (PackageManifests Current, PackageManifests Previous) CreateRootProductCodeUpdate(
+        string productCode,
+        string previousVersion = "12.3.2",
+        string currentVersion = "12.4.2",
+        int installerCount = 1)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate(previousVersion, currentVersion);
+        current.Installer.ProductCode = productCode;
+        previous.Installer.ProductCode = productCode;
+        if (installerCount == 2)
+        {
+            current.Installer.Installers!.Add(
+                TestManifests.CreateInstaller(Architecture.X86, url: "https://example.com/app-x86.msi"));
+        }
+
+        return (current, previous);
+    }
+
+    [Fact]
+    public void Root_product_code_is_refreshed_from_analysis()
+    {
+        // Motivating regression: QPDF.QPDF 12.4.x shipped "qpdf 12.3.2" (issue #89). A value
+        // shared by all installers lives at the root by the time ARP-1 runs.
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("qpdf 12.3.2");
+        InstallerEvidence evidence = ProductCodeEvidence(current.Installer.Installers![0], "qpdf 12.4.2-1");
+
+        ManifestContext context = PolicyTestSupport.RunViaPipeline(_rule, current, RuleMode.Apply, previous, [evidence]);
+
+        Assert.Equal("qpdf 12.4.2-1", current.Installer.ProductCode);
+        Assert.Null(current.Installer.Installers[0].ProductCode);
+        RuleChange change = Assert.Single(context.Changes);
+        Assert.Equal("ProductCode", change.FieldPath);
+        Assert.Equal(RuleChangeConfidence.High, change.Confidence);
+    }
+
+    [Fact]
+    public void Root_product_code_without_evidence_is_version_templated()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("qpdf 12.3.2");
+
+        ManifestContext context = PolicyTestSupport.RunViaPipeline(_rule, current, RuleMode.Apply, previous);
+
+        Assert.Equal("qpdf 12.4.2", current.Installer.ProductCode);
+        Assert.Equal(RuleChangeConfidence.Medium, Assert.Single(context.Changes).Confidence);
+    }
+
+    [Fact]
+    public void Analysis_confirming_the_carried_product_code_prevents_templating()
+    {
+        // The installer itself still registers the old-looking key: evidence beats guessing.
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("qpdf 12.3.2");
+        InstallerEvidence evidence = ProductCodeEvidence(current.Installer.Installers![0], "qpdf 12.3.2");
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous, evidence: [evidence]);
+
+        _rule.Apply(context);
+
+        Assert.Equal("qpdf 12.3.2", current.Installer.ProductCode);
+        Assert.Empty(context.Findings);
+    }
+
+    [Fact]
+    public void Root_product_code_is_split_when_installers_register_different_codes()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("App 12.3.2", installerCount: 2);
+        List<Installer> installers = current.Installer.Installers!;
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(installers[0], "App x64 12.4.2")]);
+
+        _rule.Apply(context);
+
+        Assert.Null(current.Installer.ProductCode);
+        Assert.Equal("App x64 12.4.2", installers[0].ProductCode);
+        Assert.Equal("App 12.4.2", installers[1].ProductCode);
+    }
+
+    [Fact]
+    public void Root_product_code_keeps_its_place_when_evidence_and_template_agree()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("App 12.3.2", installerCount: 2);
+        List<Installer> installers = current.Installer.Installers!;
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(installers[0], "App 12.4.2")]);
+
+        _rule.Apply(context);
+
+        Assert.Equal("App 12.4.2", current.Installer.ProductCode);
+        Assert.All(installers, static installer => Assert.Null(installer.ProductCode));
+    }
+
+    [Fact]
+    public void Installer_and_arp_entry_product_codes_are_version_templated()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0", displayName: "App");
+        Installer installer = current.Installer.Installers![0];
+        installer.ProductCode = "App v1.2.0";
+        installer.AppsAndFeaturesEntries![0].ProductCode = "App v1.2.0";
+        current.Installer.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = "Root 1.2.0" }];
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous);
+
+        _rule.Apply(context);
+
+        Assert.Equal("App v1.3.0", installer.ProductCode);
+        Assert.Equal("App v1.3.0", installer.AppsAndFeaturesEntries[0].ProductCode);
+        Assert.Equal("Root 1.3.0", current.Installer.AppsAndFeaturesEntries[0].ProductCode);
+    }
+
+    [Fact]
+    public void A_sole_arp_entry_uses_the_installer_level_product_code_evidence()
+    {
+        // CPack installers yield a key name but no readable ARP values.
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0", displayName: "App");
+        Installer installer = current.Installer.Installers![0];
+        installer.AppsAndFeaturesEntries![0].ProductCode = "App 1.2.0";
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(installer, "App 1.3.0.7")]);
+
+        _rule.Apply(context);
+
+        Assert.Equal("App 1.3.0.7", installer.AppsAndFeaturesEntries[0].ProductCode);
+    }
+
+    [Theory]
+    [InlineData("App_is1", "1", "2")] // Inno suffix, not a version.
+    [InlineData("App 7", "7", "8")] // A bare number is too weak to rewrite identity.
+    [InlineData("App 11.2.0", "1.2", "1.3")] // Inside a larger version.
+    [InlineData("{AC76BA86-1033-1033-7760-BC15014EA700}", "1033", "1034")]
+    [InlineData("App", "1.2.0", "1.3.0")]
+    public void Product_codes_without_a_bounded_dotted_version_are_untouched(string productCode, string oldVersion, string newVersion)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate(productCode, oldVersion, newVersion);
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous);
+
+        _rule.Apply(context);
+
+        Assert.Equal(productCode, current.Installer.ProductCode);
+    }
+
+    [Fact]
+    public void Carried_product_code_with_a_foreign_version_is_reported_for_review()
+    {
+        (PackageManifests current, PackageManifests previous) = CreateRootProductCodeUpdate("App 9.9.9");
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous);
+
+        _rule.Apply(context);
+
+        Assert.Equal("App 9.9.9", current.Installer.ProductCode);
+        RuleFinding finding = Assert.Single(context.Findings);
+        Assert.Contains("ProductCode 'App 9.9.9' was carried verbatim", finding.Message, StringComparison.Ordinal);
+    }
 }

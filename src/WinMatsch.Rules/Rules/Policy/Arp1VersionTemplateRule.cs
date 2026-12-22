@@ -13,7 +13,10 @@ namespace WinMatsch.Rules.Policy;
 /// is reported for review instead of being guessed at. Declared installer identity
 /// (ProductCode/PackageFamilyName) is refreshed from analysis unconditionally, independent of
 /// the version-template guard: identity carried forward by PreserveOnUpdateRule must not stay
-/// stale just because the declared package version string did not change.
+/// stale just because the declared package version string did not change. A ProductCode is
+/// refreshed wherever it is declared (installer, ARP entry or manifest root, where WM0001 hoists
+/// shared values); when analysis yields none, a bounded dotted occurrence of the previous
+/// version in it is templated as a fallback, but never against contradicting evidence.
 /// </summary>
 public sealed class Arp1VersionTemplateRule : IRule
 {
@@ -30,6 +33,8 @@ public sealed class Arp1VersionTemplateRule : IRule
         ArgumentNullException.ThrowIfNull(context);
 
         InstallerManifest manifest = context.Manifests.Installer;
+        string? oldVersion = context.Previous?.Installer.PackageVersion?.Value;
+        string? newVersion = manifest.PackageVersion?.Value;
 
         // Declared installer identity (ProductCode/PackageFamilyName) is re-derived from fresh
         // analysis evidence whenever it is available, independent of whether the declared
@@ -42,12 +47,18 @@ public sealed class Arp1VersionTemplateRule : IRule
             for (int i = 0; i < installersForIdentity.Count; i++)
             {
                 Installer installer = installersForIdentity[i];
-                RefreshInstallerIdentity(context, installer, FindAnalysisInstaller(context, manifest, installer), i);
+                RefreshInstallerIdentity(
+                    context,
+                    installer,
+                    FindAnalysisInstaller(context, manifest, installer),
+                    i,
+                    oldVersion,
+                    newVersion);
             }
         }
 
-        string? oldVersion = context.Previous?.Installer.PackageVersion?.Value;
-        string? newVersion = manifest.PackageVersion?.Value;
+        RefreshRootProductCode(context, manifest, oldVersion, newVersion);
+
         if (oldVersion is null || newVersion is null
             || string.Equals(oldVersion, newVersion, StringComparison.Ordinal))
         {
@@ -56,7 +67,7 @@ public sealed class Arp1VersionTemplateRule : IRule
 
         if (manifest.AppsAndFeaturesEntries is { } rootEntries)
         {
-            ProcessEntries(context, rootEntries, oldVersion, newVersion, installerIndex: null, analysisEntries: null, previousEntries: PreviousRootEntries(context));
+            ProcessEntries(context, rootEntries, oldVersion, newVersion, installerIndex: null, analysisEntries: null, analysisProductCode: null, previousEntries: PreviousRootEntries(context));
         }
 
         if (manifest.Installers is not { } installers)
@@ -100,6 +111,7 @@ public sealed class Arp1VersionTemplateRule : IRule
                 newVersion,
                 i,
                 analysisEntries,
+                analysisInstaller?.ProductCode,
                 previousMatch?.AppsAndFeaturesEntries);
         }
     }
@@ -148,6 +160,7 @@ public sealed class Arp1VersionTemplateRule : IRule
         string newVersion,
         int? installerIndex,
         IReadOnlyList<AppsAndFeaturesEntry>? analysisEntries,
+        string? analysisProductCode,
         List<AppsAndFeaturesEntry>? previousEntries)
     {
         string location = installerIndex is { } index ? $"Installers[{index}]" : "root";
@@ -168,10 +181,12 @@ public sealed class Arp1VersionTemplateRule : IRule
                 context, entry.DisplayVersion, analysisEntry?.DisplayVersion, oldVersion, newVersion,
                 location, $"{fieldPrefix}AppsAndFeaturesEntries[{e}].DisplayVersion",
                 preferAnalysisWithoutOldVersionToken: true);
-            entry.ProductCode = RefreshDeclaredIdentity(
+            entry.ProductCode = RefreshProductCode(
                 context,
                 entry.ProductCode,
-                analysisEntry?.ProductCode,
+                analysisEntry?.ProductCode ?? (entries.Count == 1 ? analysisProductCode : null),
+                oldVersion,
+                newVersion,
                 location,
                 $"{fieldPrefix}AppsAndFeaturesEntries[{e}].ProductCode");
             entry.UpgradeCode = RefreshDeclaredIdentity(
@@ -227,13 +242,17 @@ public sealed class Arp1VersionTemplateRule : IRule
         ManifestContext context,
         Installer installer,
         Installer? analysisInstaller,
-        int installerIndex)
+        int installerIndex,
+        string? oldVersion,
+        string? newVersion)
     {
         string location = $"Installers[{installerIndex}]";
-        installer.ProductCode = RefreshDeclaredIdentity(
+        installer.ProductCode = RefreshProductCode(
             context,
             installer.ProductCode,
             analysisInstaller?.ProductCode,
+            oldVersion,
+            newVersion,
             location,
             $"{location}.ProductCode");
         installer.PackageFamilyName = RefreshDeclaredIdentity(
@@ -242,6 +261,137 @@ public sealed class Arp1VersionTemplateRule : IRule
             analysisInstaller?.PackageFamilyName,
             location,
             $"{location}.PackageFamilyName");
+    }
+
+    /// <summary>
+    /// Refreshes a root ProductCode for the installers that inherit it. It stays at the root
+    /// while they agree on one value; when their evidence differs, no root value could be right
+    /// for all of them, so each gets its own.
+    /// </summary>
+    private void RefreshRootProductCode(
+        ManifestContext context,
+        InstallerManifest manifest,
+        string? oldVersion,
+        string? newVersion)
+    {
+        if (manifest.ProductCode is not { } root)
+        {
+            return;
+        }
+
+        (int Index, Installer Installer, string? Analyzed)[] inheriting =
+        [
+            .. (manifest.Installers ?? [])
+                .Select((installer, index) => (index, installer, FindAnalysisInstaller(context, manifest, installer)?.ProductCode))
+                .Where(static item => item.installer.ProductCode is null),
+        ];
+        string[] analyzed =
+        [
+            .. inheriting
+                .Select(static item => item.Analyzed)
+                .OfType<string>()
+                .Where(static code => !string.IsNullOrWhiteSpace(code))
+                .Distinct(StringComparer.Ordinal),
+        ];
+        bool allAnalyzed = inheriting.All(static item => !string.IsNullOrWhiteSpace(item.Analyzed));
+        if (analyzed.Length == 0
+            || (analyzed.Length == 1
+                && (allAnalyzed || string.Equals(analyzed[0], TemplateProductCode(root, oldVersion, newVersion), StringComparison.Ordinal))))
+        {
+            manifest.ProductCode = RefreshProductCode(
+                context,
+                root,
+                analyzed.FirstOrDefault(),
+                oldVersion,
+                newVersion,
+                "root",
+                nameof(manifest.ProductCode));
+            return;
+        }
+
+        foreach ((int index, Installer installer, string? code) in inheriting)
+        {
+            string location = $"Installers[{index}]";
+            installer.ProductCode = RefreshProductCode(
+                context,
+                root,
+                code,
+                oldVersion,
+                newVersion,
+                location,
+                $"{location}.ProductCode");
+        }
+
+        manifest.ProductCode = null;
+        AddIdentityEvidence(context, "root", nameof(manifest.ProductCode));
+    }
+
+    /// <summary>
+    /// The analyzed ProductCode when there is one. Otherwise the current value with the previous
+    /// version templated, or a review finding when it embeds some other version.
+    /// </summary>
+    private string? RefreshProductCode(
+        ManifestContext context,
+        string? current,
+        string? analyzed,
+        string? oldVersion,
+        string? newVersion,
+        string location,
+        string fieldPath)
+    {
+        if (current is null || !string.IsNullOrWhiteSpace(analyzed))
+        {
+            return RefreshDeclaredIdentity(context, current, analyzed, location, fieldPath);
+        }
+
+        string templated = TemplateProductCode(current, oldVersion, newVersion);
+        if (!string.Equals(templated, current, StringComparison.Ordinal))
+        {
+            string source = $"templated previous version token '{oldVersion}' to '{newVersion}'";
+            context.AddChangeEvidence(
+                this,
+                ManifestContext.GetInstallerManifestPath(context.Manifests),
+                fieldPath,
+                source,
+                RuleChangeConfidence.Medium);
+            context.AddTrace(this, $"{location}: {fieldPath} updated ({source}).");
+        }
+        else if (oldVersion is not null
+            && newVersion is not null
+            && !string.Equals(oldVersion, newVersion, StringComparison.Ordinal)
+            && !PolicyValues.ContainsVersionToken(current, newVersion)
+            && PolicyValues.ContainsVersionLikeToken(current)
+            && PreviousProductCodes(context).Contains(current, StringComparer.Ordinal))
+        {
+            AddCarriedVerbatimFinding(context, nameof(Installer.ProductCode), current, location);
+        }
+
+        return templated;
+    }
+
+    /// <summary>
+    /// Replaces the previous version in a ProductCode. Only a dotted version is distinctive
+    /// enough to rewrite identity: a bare number also matches suffixes such as Inno's
+    /// <c>_is1</c>. GUIDs never embed a version.
+    /// </summary>
+    private static string TemplateProductCode(string value, string? oldVersion, string? newVersion)
+        => oldVersion is null
+            || newVersion is null
+            || !oldVersion.Contains('.')
+            || Guid.TryParse(value, out _)
+                ? value
+                : PolicyValues.ReplaceVersionToken(value, oldVersion, newVersion);
+
+    private static IEnumerable<string?> PreviousProductCodes(ManifestContext context)
+    {
+        if (context.Previous?.Installer is not { } previous)
+        {
+            return [];
+        }
+
+        IEnumerable<InstallerFieldsBase> shapes = [previous, .. previous.Installers ?? []];
+        return shapes.SelectMany(static shape =>
+            (shape.AppsAndFeaturesEntries ?? []).Select(static entry => entry.ProductCode).Prepend(shape.ProductCode));
     }
 
     private string? RefreshDeclaredIdentity(
@@ -373,9 +523,12 @@ public sealed class Arp1VersionTemplateRule : IRule
             && previousEntries.Any(p => string.Equals(selector(p), value, StringComparison.Ordinal));
         if (carriedVerbatim)
         {
-            context.AddFinding(this, RuleSeverity.Warning,
-                $"ARP {fieldName} '{value}' was carried verbatim from the previous version and embeds a version-looking token that could not be templated; review whether it is static or stale.",
-                location);
+            AddCarriedVerbatimFinding(context, $"ARP {fieldName}", value, location);
         }
     }
+
+    private void AddCarriedVerbatimFinding(ManifestContext context, string field, string value, string location)
+        => context.AddFinding(this, RuleSeverity.Warning,
+            $"{field} '{value}' was carried verbatim from the previous version and embeds a version-looking token that could not be templated; review whether it is static or stale.",
+            location);
 }

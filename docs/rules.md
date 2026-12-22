@@ -76,7 +76,7 @@ normalization, observing the canonical shape.
 
 | ID | Purpose |
 |---|---|
-| `ARP-1` | Template old version tokens in ARP DisplayName/DisplayVersion on updates; prefers installer evidence; warns on unreplaceable tokens. Also refreshes declared installer identity (ProductCode/PackageFamilyName) from analysis unconditionally, independent of whether the version string changed. |
+| `ARP-1` | Template old version tokens in ARP DisplayName/DisplayVersion on updates; prefers installer evidence; warns on unreplaceable tokens. Also refreshes declared installer identity (ProductCode/PackageFamilyName) from analysis unconditionally, independent of whether the version string changed; a root ProductCode is refreshed too, and split per installer when their codes differ. A ProductCode without analysis evidence gets the bounded, dotted previous version replaced, or a review warning when it embeds another version. |
 | `ARP-2` | Remove ARP DisplayVersion values that equal PackageVersion or are already declared elsewhere. |
 | `ARP-3` | Drop garbage from ARP/installation metadata: unexpanded `%VAR%` variables, `ms-resource:` references, non-printable characters, temp paths. |
 | `ARP-4` | Require ARP entry shape parity with the previously merged version, or an explicit override annotation. |

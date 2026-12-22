@@ -7,6 +7,22 @@ minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- NSIS updates no longer carry a stale `ProductCode` forward (QPDF.QPDF 12.4.0
+  to 12.4.2 shipped `qpdf 12.3.2`, #89). The analyzer now reads the name of the
+  uninstall key from the NSIS script, including CPack-generated installers, and
+  `ARP-1` applies it.
+- `ARP-1` also refreshes a `ProductCode` declared at the manifest root, for
+  every installer type; previously only per-installer values were refreshed.
+- When an installer yields no product code, a carried `ProductCode` embedding
+  the previous dotted version is updated to the new version. One embedding some
+  other version is reported for review.
+
+### Security
+
+- YamlDotNet 18.1.2 fixes GHSA-r5w3-c3gf-w53h (high severity).
+
 ## [0.9.1] - 2026-10-08
 
 ### Added
