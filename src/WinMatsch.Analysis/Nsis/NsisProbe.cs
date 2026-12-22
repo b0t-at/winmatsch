@@ -210,6 +210,13 @@ public sealed partial class NsisProbe : IExeFormatProbe
                     string? key = strings.Read(entry.Parm1);
                     if (key is null || !key.Contains(UninstallKeyFragment, StringComparison.OrdinalIgnoreCase))
                     {
+                        // A path that starts with a variable may be the main uninstall key; as
+                        // one more candidate it keeps a component's literal key from being claimed.
+                        if (key is ['$', ..] && strings.Read(entry.Parm2) is "DisplayName")
+                        {
+                            displayNameKeys.Add(key);
+                        }
+
                         break;
                     }
 
@@ -258,8 +265,13 @@ public sealed partial class NsisProbe : IExeFormatProbe
         }
 
         string key = candidates.First();
-        int nameStart = key.IndexOf(UninstallKeyFragment, StringComparison.OrdinalIgnoreCase) + UninstallKeyFragment.Length;
-        string name = key[nameStart..];
+        int fragmentStart = key.IndexOf(UninstallKeyFragment, StringComparison.OrdinalIgnoreCase);
+        if (fragmentStart < 0)
+        {
+            return null;
+        }
+
+        string name = key[(fragmentStart + UninstallKeyFragment.Length)..];
 
         // A '$' is a variable only known at run time and a '\' a subkey, which is not an ARP
         // entry. ANSI builds record no code page, and NSIS 2 variable codes (252-255) decode

@@ -648,6 +648,34 @@ public class NsisProbeTests
         Assert.Equal(expected, Assert.Single(analysis!.Installers).ProductCode);
     }
 
+    [Theory]
+    [InlineData("", null)] // $0 may hold the main uninstall key, so the literal one may be a component.
+    [InlineData(@"Software\Contoso\", "Contoso App")] // Cannot be an uninstall key.
+    public void A_display_name_written_to_a_runtime_key_makes_the_product_code_ambiguous(string prefix, string? expected)
+    {
+        var options = new NsisFixtures.Options();
+        options.RegistryWrites.Add(DisplayNameWrite(NsisFixtures.Token.Lit(prefix), NsisFixtures.Token.Var(0)));
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Installer installer = Assert.Single(analysis!.Installers);
+        Assert.Equal(expected, installer.ProductCode);
+        Assert.Equal("Contoso App", Assert.Single(installer.AppsAndFeaturesEntries!).DisplayName);
+    }
+
+    [Fact]
+    public void A_runtime_key_alone_claims_no_product_code()
+    {
+        var options = new NsisFixtures.Options
+        {
+            RegistryWrites = [DisplayNameWrite(NsisFixtures.Token.Var(0))],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Null(Assert.Single(analysis!.Installers).ProductCode);
+    }
+
     private const string UninstallRoot = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\";
 
     private static NsisFixtures.RegWrite DisplayNameWrite(params NsisFixtures.Token[] key)
