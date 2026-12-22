@@ -1,3 +1,4 @@
+using WinMatsch.Analysis;
 using WinMatsch.Core;
 using WinMatsch.Rules.OverridePacks;
 using WinMatsch.Rules.Policy;
@@ -115,6 +116,67 @@ public class ProductionRuleComposerTests
         Assert.Equal(RuleModeSource.CommandOverride, meta.ModeSource);
         RuleExecution dep = Assert.Single(context.Executions, execution => execution.RuleId == RuleCatalogueIds.Dep2);
         Assert.Equal(RuleMode.LogOnly, dep.Mode);
+    }
+
+    [Theory]
+    [InlineData("qpdf 12.3.2", "qpdf 12.4.2", "qpdf 12.4.2")] // The installer names its key.
+    [InlineData("qpdf 12.3.2", null, "qpdf 12.4.2")] // It does not: the version is templated.
+    [InlineData(
+        "0b6dba6d-dd72-5279-b091-fcf82cfafc54",
+        "0b6dba6d-dd72-5279-b091-fcf82cfafc54",
+        "0b6dba6d-dd72-5279-b091-fcf82cfafc54")] // electron-builder keys are GUIDs without braces.
+    public void Root_product_code_of_an_nsis_update_matches_the_new_installer(
+        string previousCode,
+        string? analyzedCode,
+        string expected)
+    {
+        // The layout of QPDF.QPDF 12.3.2 (issue #89): one installer, ProductCode at the root.
+        const string url = "https://example.com/qpdf-12.4.2-msvc64.exe";
+        PackageManifests previous = CreateNsisPackage("12.3.2", "https://example.com/qpdf-12.3.2-msvc64.exe", previousCode);
+        PackageManifests current = CreateNsisPackage("12.4.2", url, previousCode);
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence:
+            [
+                new InstallerEvidence
+                {
+                    InstallerUrl = url,
+                    Analysis = new InstallerAnalysis
+                    {
+                        Format = DetectedInstallerFormat.Nullsoft,
+                        Installers =
+                        [
+                            new Installer
+                            {
+                                Architecture = Architecture.X64,
+                                InstallerType = InstallerType.Nullsoft,
+                                ProductCode = analyzedCode,
+                            },
+                        ],
+                    },
+                },
+            ]);
+
+        RulePipeline.Create(
+            ProductionRuleComposer.Compose(PolicyEvidence.Empty, OverridePackSet.Empty),
+            new RuleRuntimeConfiguration(),
+            OverridePackSet.Empty).Run(context);
+
+        Assert.Equal(expected, current.Installer.ProductCode);
+        Assert.Null(Assert.Single(current.Installer.Installers!).ProductCode);
+    }
+
+    private static PackageManifests CreateNsisPackage(string version, string url, string productCode)
+    {
+        PackageManifests manifests = TestManifests.Create(
+            TestManifests.CreateInstaller(installerType: InstallerType.Nullsoft, url: url));
+        var packageVersion = new PackageVersion(version);
+        manifests.Installer.PackageVersion = packageVersion;
+        manifests.DefaultLocale.PackageVersion = packageVersion;
+        manifests.Version.PackageVersion = packageVersion;
+        manifests.Installer.ProductCode = productCode;
+        return manifests;
     }
 
     [Fact]

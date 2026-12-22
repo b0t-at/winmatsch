@@ -534,6 +534,159 @@ public class NsisProbeTests
         Assert.True(diagnostic.RequiresManualAnalysis);
     }
 
+    [Fact]
+    public void The_uninstall_key_name_becomes_the_product_code()
+    {
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller());
+
+        Installer installer = Assert.Single(analysis!.Installers);
+        Assert.Equal("Contoso App", installer.ProductCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CPack_uninstall_key_is_found_although_value_names_are_runtime_variables(bool unicode)
+    {
+        // CPack's ConditionalAddToRegisty writes every value as WriteRegStr <key> "$1" "$0"
+        // (issue #89: QPDF.QPDF registers "qpdf <version>").
+        var options = new NsisFixtures.Options
+        {
+            Unicode = unicode,
+            RegistryWrites = [DynamicWrite(NsisFixtures.Token.Lit(UninstallRoot + "qpdf 12.4.2"))],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Installer installer = Assert.Single(analysis!.Installers);
+        Assert.Equal("qpdf 12.4.2", installer.ProductCode);
+        Assert.Null(installer.AppsAndFeaturesEntries); // The values themselves stay unknown.
+    }
+
+    [Fact]
+    public void A_key_written_with_a_literal_display_name_wins_over_runtime_value_names()
+    {
+        var options = new NsisFixtures.Options();
+        options.RegistryWrites.Add(DynamicWrite(NsisFixtures.Token.Lit(UninstallRoot + "Helper")));
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Equal("Contoso App", Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    [Fact]
+    public void Several_uninstall_keys_claim_no_product_code()
+    {
+        var options = new NsisFixtures.Options();
+        options.RegistryWrites.Add(DisplayNameWrite(NsisFixtures.Token.Lit(UninstallRoot + "Contoso Runtime")));
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Installer installer = Assert.Single(analysis!.Installers);
+        Assert.Null(installer.ProductCode);
+    }
+
+    [Fact]
+    public void The_same_key_in_several_registry_roots_is_one_product_code()
+    {
+        var options = new NsisFixtures.Options();
+        options.RegistryWrites.Add(
+            DisplayNameWrite(NsisFixtures.Token.Lit(UninstallRoot + "CONTOSO APP")) with { Root = NsisFixtures.ShctxRoot });
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Equal("Contoso App", Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    [Fact]
+    public void An_uninstall_key_with_an_unresolved_variable_claims_no_product_code()
+    {
+        var options = new NsisFixtures.Options
+        {
+            RegistryWrites =
+            [
+                DisplayNameWrite(NsisFixtures.Token.Lit(UninstallRoot + "Contoso "), NsisFixtures.Token.Var(1)),
+            ],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Null(Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    [Theory]
+    [InlineData(@"Contoso App\Components")]
+    [InlineData("")]
+    [InlineData("bad\u0007key")]
+    public void Keys_that_are_not_a_plain_arp_key_claim_no_product_code(string name)
+    {
+        var options = new NsisFixtures.Options
+        {
+            RegistryWrites = [DisplayNameWrite(NsisFixtures.Token.Lit(UninstallRoot + name))],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Null(Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    [Theory]
+    [InlineData(true, "Café")]
+    [InlineData(false, null)]
+    public void Non_ascii_key_names_are_only_trusted_in_unicode_builds(bool unicode, string? expected)
+    {
+        // ANSI builds do not record their code page, and NSIS 2 variable codes (252-255)
+        // surface as high characters, so the decoded name is not reliable identity evidence.
+        var options = new NsisFixtures.Options
+        {
+            Unicode = unicode,
+            RegistryWrites = [DisplayNameWrite(NsisFixtures.Token.Lit(UninstallRoot + "Café"))],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Equal(expected, Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    [Theory]
+    [InlineData("", null)] // $0 may hold the main uninstall key, so the literal one may be a component.
+    [InlineData(@"Software\Contoso\", "Contoso App")] // Cannot be an uninstall key.
+    public void A_display_name_written_to_a_runtime_key_makes_the_product_code_ambiguous(string prefix, string? expected)
+    {
+        var options = new NsisFixtures.Options();
+        options.RegistryWrites.Add(DisplayNameWrite(NsisFixtures.Token.Lit(prefix), NsisFixtures.Token.Var(0)));
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Installer installer = Assert.Single(analysis!.Installers);
+        Assert.Equal(expected, installer.ProductCode);
+        Assert.Equal("Contoso App", Assert.Single(installer.AppsAndFeaturesEntries!).DisplayName);
+    }
+
+    [Fact]
+    public void A_runtime_key_alone_claims_no_product_code()
+    {
+        var options = new NsisFixtures.Options
+        {
+            RegistryWrites = [DisplayNameWrite(NsisFixtures.Token.Var(0))],
+        };
+
+        InstallerAnalysis? analysis = Probe(NsisFixtures.BuildInstaller(options));
+
+        Assert.Null(Assert.Single(analysis!.Installers).ProductCode);
+    }
+
+    private const string UninstallRoot = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\";
+
+    private static NsisFixtures.RegWrite DisplayNameWrite(params NsisFixtures.Token[] key)
+        => new(NsisFixtures.HklmRoot, key, "DisplayName", [NsisFixtures.Token.Lit("Contoso App")]);
+
+    private static NsisFixtures.RegWrite DynamicWrite(params NsisFixtures.Token[] key)
+        => new(NsisFixtures.ShctxRoot, key, string.Empty, [NsisFixtures.Token.Var(0)])
+        {
+            ValueNameTokens = [NsisFixtures.Token.Var(1)],
+        };
+
     private static InstallerAnalysis? Probe(byte[] installer)
     {
         using var stream = new MemoryStream(installer);

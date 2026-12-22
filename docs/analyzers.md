@@ -20,7 +20,7 @@ installer formats because those installers may embed archives as payloads.
 | MSIX / AppX bundle (`.msixbundle`, `.appxbundle`) | `MsixBundle` | Bundle identity and per-architecture packages. |
 | ZIP archive (`.zip`) | `Zip` | Nested installer/payload candidates (`.msi`, `.msix`, `.appx`, `.exe`, `.msixbundle`, `.appxbundle`), verified by magic bytes; resolves single-type multi-architecture archives; portable payload detection. |
 | WiX Burn bundle (`.exe`) | `Burn` | Bundle metadata and chained packages. |
-| NSIS (`.exe`) | `Nullsoft` | NSIS structures plus PE version info. |
+| NSIS (`.exe`) | `Nullsoft` | NSIS structures plus PE version info. The name of the registered uninstall key becomes the product code when the script writes exactly one and its name contains no run-time variable (including CPack-generated scripts). |
 | Inno Setup (`.exe`) | `InnoSetup` | Inno 5.5.7–7.0.0.3 structures (through Inno Setup 7.0.2), including loader revisions 1/2, architecture expressions/lists, privileges, languages, encryption mode and PE payload evidence, plus PE version info. |
 | Advanced Installer (`.exe`) | `AdvancedInstaller` | 7-Zip SFX-wrapped Advanced Installer payload metadata. |
 | Java executable archive (`.exe`) | `PortableExe` | Detects PE/JAR polyglots and reports neutral when bundled native libraries cover multiple architectures. |
