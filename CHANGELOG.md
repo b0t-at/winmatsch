@@ -7,6 +7,13 @@ minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Fixed
+
+- `WM0006` no longer adds braces to a GUID `ProductCode` of installers that are
+  not MSI, WiX or Burn. electron-builder registers its uninstall key without
+  braces, so an update whose installer could not be analyzed shipped a code
+  that does not exist on the user's machine.
+
 ## [0.9.3] - 2026-12-22
 
 ### Fixed
