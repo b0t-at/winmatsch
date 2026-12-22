@@ -7,6 +7,8 @@ minor versions may contain breaking changes).
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-22
+
 ### Fixed
 
 - NSIS updates no longer carry a stale `ProductCode` forward (QPDF.QPDF 12.4.0
@@ -22,6 +24,12 @@ minor versions may contain breaking changes).
 ### Security
 
 - YamlDotNet 18.1.2 fixes GHSA-r5w3-c3gf-w53h (high severity).
+
+## [0.9.2] - 2026-11-16
+
+### Changed
+
+- Dependency and CI updates only; no functional changes.
 
 ## [0.9.1] - 2026-10-08
 
@@ -593,7 +601,9 @@ Initial development toward a first release. Implemented so far:
   human-correction reviews, the durable local-to-remote submission journals,
   and the override-pack field selectors and scope-layout semantics.
 
-[Unreleased]: https://github.com/b0t-at/winmatsch/compare/v0.9.1...main
+[Unreleased]: https://github.com/b0t-at/winmatsch/compare/v0.9.3...main
+[0.9.3]: https://github.com/b0t-at/winmatsch/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/b0t-at/winmatsch/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/b0t-at/winmatsch/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/b0t-at/winmatsch/compare/v0.8.23...v0.9.0
 [0.8.23]: https://github.com/b0t-at/winmatsch/compare/v0.8.22...v0.8.23
