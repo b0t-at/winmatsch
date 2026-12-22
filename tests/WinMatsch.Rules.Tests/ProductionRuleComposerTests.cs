@@ -125,6 +125,10 @@ public class ProductionRuleComposerTests
         "0b6dba6d-dd72-5279-b091-fcf82cfafc54",
         "0b6dba6d-dd72-5279-b091-fcf82cfafc54",
         "0b6dba6d-dd72-5279-b091-fcf82cfafc54")] // electron-builder keys are GUIDs without braces.
+    [InlineData(
+        "0b6dba6d-dd72-5279-b091-fcf82cfafc54",
+        null,
+        "0b6dba6d-dd72-5279-b091-fcf82cfafc54")] // Also when the installer cannot be read.
     public void Root_product_code_of_an_nsis_update_matches_the_new_installer(
         string previousCode,
         string? analyzedCode,

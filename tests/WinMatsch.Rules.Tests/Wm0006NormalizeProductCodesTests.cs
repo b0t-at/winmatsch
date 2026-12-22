@@ -84,4 +84,83 @@ public class Wm0006NormalizeProductCodesTests
 
         Assert.Empty(context.Trace);
     }
+
+    private const string BareGuid = "0b6dba6d-dd72-5279-b091-fcf82cfafc54";
+    private const string BracedGuid = "{0B6DBA6D-DD72-5279-B091-FCF82CFAFC54}";
+
+    [Theory]
+    [InlineData(InstallerType.Msi, null, BracedGuid)]
+    [InlineData(InstallerType.Wix, null, BracedGuid)]
+    [InlineData(InstallerType.Burn, null, BracedGuid)]
+    [InlineData(InstallerType.Zip, InstallerType.Wix, BracedGuid)]
+    [InlineData(InstallerType.Nullsoft, null, BareGuid)] // electron-builder's uninstall key has no braces.
+    [InlineData(InstallerType.Exe, null, BareGuid)]
+    [InlineData(InstallerType.Zip, InstallerType.Nullsoft, BareGuid)]
+    public void Braces_are_only_added_for_windows_installer_based_types(
+        InstallerType type,
+        InstallerType? nestedType,
+        string expected)
+    {
+        // The type is declared at the root for one shape and on the installer for the other.
+        Installer own = TestManifests.CreateInstaller(installerType: type);
+        own.NestedInstallerType = nestedType;
+        own.ProductCode = BareGuid;
+        own.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = BareGuid }];
+        PackageManifests manifests = TestManifests.Create(own);
+        PackageManifests rooted = TestManifests.Create(TestManifests.CreateInstaller(installerType: null));
+        rooted.Installer.InstallerType = type;
+        rooted.Installer.NestedInstallerType = nestedType;
+        rooted.Installer.ProductCode = BareGuid;
+        rooted.Installer.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = BareGuid }];
+
+        _rule.Apply(TestManifests.CreateContext(manifests));
+        _rule.Apply(TestManifests.CreateContext(rooted));
+
+        Assert.All<InstallerFieldsBase>([own, rooted.Installer], fields =>
+        {
+            Assert.Equal(expected, fields.ProductCode);
+            Assert.Equal(expected, fields.AppsAndFeaturesEntries![0].ProductCode);
+        });
+    }
+
+    [Fact]
+    public void An_arp_entry_is_normalized_by_its_own_installer_type()
+    {
+        Installer wrapper = TestManifests.CreateInstaller(installerType: InstallerType.Nullsoft);
+        wrapper.ProductCode = BareGuid;
+        wrapper.AppsAndFeaturesEntries =
+            [new AppsAndFeaturesEntry { ProductCode = BareGuid, UpgradeCode = BareGuid, InstallerType = InstallerType.Msi }];
+
+        _rule.Apply(TestManifests.CreateContext(TestManifests.Create(wrapper)));
+
+        Assert.Equal(BareGuid, wrapper.ProductCode);
+        Assert.Equal(BracedGuid, wrapper.AppsAndFeaturesEntries[0].ProductCode);
+        Assert.Equal(BracedGuid, wrapper.AppsAndFeaturesEntries[0].UpgradeCode);
+    }
+
+    [Theory]
+    [InlineData(false, BareGuid)]
+    [InlineData(true, BracedGuid)] // The NSIS installer has its own code, so only the MSI inherits.
+    public void A_root_code_gets_braces_only_when_every_inheriting_installer_needs_them(bool nsisHasOwnCode, string expected)
+    {
+        Installer nsis = TestManifests.CreateInstaller(installerType: InstallerType.Nullsoft, url: "https://example.com/app.exe");
+        nsis.ProductCode = nsisHasOwnCode ? "App" : null;
+        PackageManifests manifests = TestManifests.Create(TestManifests.CreateInstaller(), nsis);
+        manifests.Installer.ProductCode = BareGuid;
+
+        _rule.Apply(TestManifests.CreateContext(manifests));
+
+        Assert.Equal(expected, manifests.Installer.ProductCode);
+    }
+
+    [Fact]
+    public void Existing_braces_are_kept_and_uppercased_for_every_type()
+    {
+        Installer nsis = TestManifests.CreateInstaller(installerType: InstallerType.Nullsoft);
+        nsis.ProductCode = BracedGuid.ToLowerInvariant();
+
+        _rule.Apply(TestManifests.CreateContext(TestManifests.Create(nsis)));
+
+        Assert.Equal(BracedGuid, nsis.ProductCode);
+    }
 }
