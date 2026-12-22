@@ -18,7 +18,8 @@
   -->
   <ItemGroup>
     <!-- Core -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <!-- 18.1.2 is the first release without GHSA-r5w3-c3gf-w53h (high); do not go below it. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
 
     <!-- Analysis -->
     <PackageVersion Include="OpenMcdf" Version="3.4.0" />
