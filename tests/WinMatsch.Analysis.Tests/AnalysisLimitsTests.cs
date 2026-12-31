@@ -1,3 +1,4 @@
+using WinMatsch.Core;
 using Xunit;
 
 namespace WinMatsch.Analysis.Tests;
@@ -67,27 +68,23 @@ public class AnalysisLimitsTests
     }
 
     [Theory]
-    [InlineData(null, AnalysisLimits.DefaultMaxEntryBytes)]
-    [InlineData("", AnalysisLimits.DefaultMaxEntryBytes)]
-    [InlineData("not-a-number", AnalysisLimits.DefaultMaxEntryBytes)]
-    [InlineData("-5", AnalysisLimits.DefaultMaxEntryBytes)]
-    [InlineData("0", AnalysisLimits.DefaultMaxEntryBytes)]
-    [InlineData("536870912", 536870912L)]
-    public void Configured_limits_are_read_from_the_environment(string? value, long expected)
+    [InlineData(0)]
+    [InlineData(10)]
+    [InlineData(64 * 1024)]
+    [InlineData(300_001)]
+    public void Bounded_read_returns_exactly_the_declared_bytes(int length)
     {
-        const string variable = "WINMATSCH_TEST_LIMIT_VARIABLE";
-        string? original = Environment.GetEnvironmentVariable(variable);
-        try
-        {
-            Environment.SetEnvironmentVariable(variable, value);
+        byte[] expected = new byte[length];
+        new Random(1).NextBytes(expected);
+        using var source = new MemoryStream(expected);
 
-            Assert.Equal(
-                expected,
-                AnalysisLimits.ReadConfiguredLimit(variable, AnalysisLimits.DefaultMaxEntryBytes));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(variable, original);
-        }
+        Assert.Equal(expected, AnalysisLimits.ReadBounded(source, length, "Payload", 300_001));
+    }
+
+    [Fact]
+    public void Archive_limits_are_the_ones_shared_with_validation()
+    {
+        Assert.Equal(ArchiveSizeLimits.Current.MaxEntryBytes, AnalysisLimits.MaxEntryBytes);
+        Assert.Equal(ArchiveSizeLimits.Current.MaxExpandedArchiveBytes, AnalysisLimits.MaxExpandedArchiveBytes);
     }
 }

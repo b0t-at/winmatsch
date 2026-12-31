@@ -455,7 +455,7 @@ public class ZipAnalyzerTests
             using (Stream entryStream = data.Open())
             {
                 byte[] chunk = new byte[1024 * 1024];
-                for (long written = 0; written <= AnalysisLimits.DefaultMaxEntryBytes; written += chunk.Length)
+                for (long written = 0; written <= AnalysisLimits.MaxEntryBytes; written += chunk.Length)
                 {
                     entryStream.Write(chunk);
                 }

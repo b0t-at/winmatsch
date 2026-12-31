@@ -1031,6 +1031,80 @@ public sealed class PreflightGateTests
         }
     }
 
+    [Theory]
+    [InlineData(100, 200, null)]
+    [InlineData(99, 200, "'bin/tool.exe' declares 100 bytes; the per-entry limit is 99.")]
+    [InlineData(100, 199, "expands beyond the 199-byte validation limit")]
+    public async Task Archive_size_checks_honour_the_configured_limits(
+        long maxEntryBytes,
+        long maxExpandedArchiveBytes,
+        string? expectedMessage)
+    {
+        string archivePath = Path.Combine(
+            Path.GetTempPath(),
+            $"winmatsch-validation-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (ZipArchive archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+            {
+                foreach (string path in new[] { "bin/tool.exe", "bin/data.bin" })
+                {
+                    using Stream entry = archive.CreateEntry(path).Open();
+                    entry.Write(new byte[100]);
+                }
+            }
+
+            PackageManifests manifests = TestPackageFactory.CreateManifests();
+            manifests.Installer.InstallerType = InstallerType.Zip;
+            Installer installer = Assert.Single(manifests.Installer.Installers!);
+            installer.NestedInstallerType = InstallerType.Portable;
+            installer.NestedInstallerFiles =
+            [
+                new NestedInstallerFile
+                {
+                    RelativeFilePath = "bin/tool.exe",
+                    PortableCommandAlias = "tool",
+                },
+            ];
+            PreflightRequest valid = TestPackageFactory.CreateRequest(manifests);
+            InstallerArtifact artifact = Assert.Single(valid.InstallerArtifacts);
+            PreflightRequest request = Copy(
+                valid,
+                artifacts:
+                [
+                    artifact with
+                    {
+                        Download = TestPackageFactory.CopyDownloadForFile(
+                            artifact.Download,
+                            archivePath),
+                    },
+                ]);
+
+            ValidationReport report = await new PreflightGate(
+                    new FakePreflightNetwork(),
+                    new ArchiveSizeLimits(maxEntryBytes, maxExpandedArchiveBytes))
+                .ValidateAsync(request);
+
+            ValidationFinding[] archiveFindings =
+                [.. report.Findings.Where(static finding => finding.Code is "VLD3011" or "VLD3012")];
+            if (expectedMessage is null)
+            {
+                Assert.Empty(archiveFindings);
+            }
+            else
+            {
+                Assert.Contains(
+                    expectedMessage,
+                    Assert.Single(archiveFindings).Message,
+                    StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
     [Fact]
     public async Task Windows_equivalent_archive_paths_are_rejected_as_ambiguous()
     {

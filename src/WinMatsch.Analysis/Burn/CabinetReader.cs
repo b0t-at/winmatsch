@@ -122,7 +122,7 @@ internal static class CabinetReader
 
         long needed = folderOffset + (long)fileLength;
         AnalysisLimits.ValidateAllocation(fileLength, "The cabinet file", AnalysisLimits.MaxEntryBytes);
-        AnalysisLimits.ValidateAllocation(needed, "The expanded cabinet folder extent", AnalysisLimits.MaxExpandedArchiveBytes);
+        AnalysisLimits.ValidateAllocation(needed, "The expanded cabinet folder extent", AnalysisLimits.MaxCabinetFolderBytes);
         using var output = new MemoryStream();
         int position = checked((int)folder.FirstDataOffset);
         for (int block = 0; block < folder.BlockCount && output.Length < needed; block++)
