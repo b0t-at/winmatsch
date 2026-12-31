@@ -349,6 +349,13 @@ public sealed record NewOperationRequest : WorkflowOperationRequest
     public string? ArtifactDirectory { get; init; }
 
     public ImmutableArray<InstallerArtifact> InstallerArtifacts { get; init; } = [];
+
+    /// <summary>
+    /// Full analysis of the supplied <see cref="InstallerArtifacts"/>. The engine does not analyze
+    /// those files again, so rules that need installer evidence only see what is passed here.
+    /// Not part of the plan fingerprint: it derives from the artifact bytes, whose hashes are.
+    /// </summary>
+    public ImmutableArray<InstallerEvidence> InstallerEvidence { get; init; } = [];
 }
 
 public sealed record UpdateOperationRequest : WorkflowOperationRequest
@@ -387,6 +394,13 @@ public sealed record UpdateOperationRequest : WorkflowOperationRequest
     public bool UsePreparedArtifactDirectory { get; init; }
 
     public ImmutableArray<InstallerArtifact> InstallerArtifacts { get; init; } = [];
+
+    /// <summary>
+    /// Full analysis of the supplied <see cref="InstallerArtifacts"/>. The engine does not analyze
+    /// those files again, so rules that need installer evidence only see what is passed here.
+    /// Not part of the plan fingerprint: it derives from the artifact bytes, whose hashes are.
+    /// </summary>
+    public ImmutableArray<InstallerEvidence> InstallerEvidence { get; init; } = [];
 }
 
 public sealed record RemoveOperationRequest : WorkflowOperationRequest

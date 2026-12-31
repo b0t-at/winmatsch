@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using WinMatsch.Analysis;
 using WinMatsch.Core;
 using WinMatsch.Downloads;
+using WinMatsch.Rules;
 using WinMatsch.Validation;
 using WinMatsch.Workflows.Discovery;
 using WinMatsch.Workflows.Operations;
@@ -102,8 +103,7 @@ public sealed class LocalWorkflowEngineMetadataTests
                 InstallerSha256 = new Sha256Hash("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             },
         ];
-        ImmutableArray<ArtifactSnapshot>.Builder artifacts = ImmutableArray.CreateBuilder<ArtifactSnapshot>();
-        artifacts.Add(CreateSnapshot(
+        ImmutableArray<InstallerEvidence> evidence = [CreateSnapshot(
             "https://example.test/app.msix",
             new InstallerAnalysis
             {
@@ -117,9 +117,9 @@ public sealed class LocalWorkflowEngineMetadataTests
                         SignatureSha256 = signature,
                     },
                 ],
-            }));
+            }).ToInstallerEvidence()];
 
-        LocalWorkflowEngine.ApplyAnalyzedMsixIdentity(manifests.Installer, artifacts);
+        LocalWorkflowEngine.ApplyAnalyzedMsixIdentity(manifests.Installer, evidence);
 
         Assert.Equal(signature, manifests.Installer.Installers![0].SignatureSha256);
     }
@@ -137,16 +137,15 @@ public sealed class LocalWorkflowEngineMetadataTests
                 InstallerUrl = "https://example.test/app.exe",
             },
         ];
-        ImmutableArray<ArtifactSnapshot>.Builder artifacts = ImmutableArray.CreateBuilder<ArtifactSnapshot>();
-        artifacts.Add(CreateSnapshot(
+        ImmutableArray<InstallerEvidence> evidence = [CreateSnapshot(
             "https://example.test/app.exe",
             new InstallerAnalysis
             {
                 Format = DetectedInstallerFormat.GenericInstallerExe,
                 Installers = [new Installer { InstallerType = InstallerType.Exe }],
-            }));
+            }).ToInstallerEvidence()];
 
-        LocalWorkflowEngine.ApplyAnalyzedMsixIdentity(manifests.Installer, artifacts);
+        LocalWorkflowEngine.ApplyAnalyzedMsixIdentity(manifests.Installer, evidence);
 
         Assert.Null(manifests.Installer.Installers![0].SignatureSha256);
     }

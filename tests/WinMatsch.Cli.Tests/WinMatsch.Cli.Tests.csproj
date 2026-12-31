@@ -16,4 +16,8 @@
     <ProjectReference Include="..\WinMatsch.Testing\WinMatsch.Testing.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\WinMatsch.Analysis.Tests\MsiFixtures.cs" Link="Fixtures\MsiFixtures.cs" />
+  </ItemGroup>
+
 </Project>

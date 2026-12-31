@@ -935,12 +935,10 @@ public sealed class LocalWorkflowEngine
 
         ImmutableArray<InstallerEvidence> installerEvidence =
         [
-            .. artifactSnapshots.Select(static snapshot => new InstallerEvidence
-            {
-                InstallerUrl = snapshot.Asset.DownloadUri.AbsoluteUri,
-                Analysis = snapshot.Analysis,
-                Properties = snapshot.Properties,
-            }),
+            // Files analyzed in this run win over evidence that came with the request.
+            .. artifactSnapshots.Select(static snapshot => snapshot.ToInstallerEvidence())
+                .Concat(create?.InstallerEvidence ?? update!.InstallerEvidence)
+                .DistinctBy(static item => item.InstallerUrl, StringComparer.Ordinal),
         ];
         PolicyEvidence policyEvidence = MergePolicyEvidence(
             operationRequest.PolicyEvidence,
@@ -957,7 +955,7 @@ public sealed class LocalWorkflowEngine
         candidate = rules.Manifests;
         if (previous is not null)
         {
-            ApplyAnalyzedMsixIdentity(candidate.Installer, artifactSnapshots);
+            ApplyAnalyzedMsixIdentity(candidate.Installer, installerEvidence);
             SubstituteVersionInInstallLocations(
                 candidate.Installer,
                 previous.PackageVersion.Value,
@@ -2308,9 +2306,9 @@ public sealed class LocalWorkflowEngine
     /// </summary>
     internal static void ApplyAnalyzedMsixIdentity(
         InstallerManifest manifest,
-        ImmutableArray<ArtifactSnapshot>.Builder artifacts)
+        ImmutableArray<InstallerEvidence> evidence)
     {
-        if (manifest.Installers is not { } installers || artifacts.Count == 0)
+        if (manifest.Installers is not { } installers || evidence.IsEmpty)
         {
             return;
         }
@@ -2328,13 +2326,13 @@ public sealed class LocalWorkflowEngine
                 continue;
             }
 
-            ArtifactSnapshot? snapshot = artifacts.FirstOrDefault(artifact => string.Equals(
-                artifact.Asset.DownloadUri.AbsoluteUri,
+            InstallerEvidence? match = evidence.FirstOrDefault(item => string.Equals(
+                item.InstallerUrl,
                 installer.InstallerUrl,
                 StringComparison.OrdinalIgnoreCase));
             Sha256Hash[] signatures =
             [
-                .. (snapshot?.Analysis.Installers ?? [])
+                .. (match?.Analysis?.Installers ?? [])
                     .Select(static analyzed => analyzed.SignatureSha256)
                     .OfType<Sha256Hash>()
                     .Distinct(),

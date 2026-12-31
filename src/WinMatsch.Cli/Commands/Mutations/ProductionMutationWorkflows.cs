@@ -8,6 +8,7 @@ using WinMatsch.Core.Yaml;
 using WinMatsch.Downloads;
 using WinMatsch.GitHub;
 using WinMatsch.GitHub.Auth;
+using WinMatsch.Rules;
 using WinMatsch.Rules.Policy;
 using WinMatsch.Validation;
 using WinMatsch.Workflows;
@@ -811,6 +812,19 @@ internal sealed class ProductionMutationWorkflow(
             .. selectedSnapshots.Concat(completedSnapshots).Select(snapshot =>
                 new InstallerArtifact(snapshot.Asset.DownloadUri.AbsoluteUri, snapshot.Download)),
         ];
+        ImmutableArray<InstallerEvidence> suppliedEvidence = request switch
+        {
+            NewOperationRequest value => value.InstallerEvidence,
+            UpdateOperationRequest value => value.InstallerEvidence,
+            _ => [],
+        };
+        ImmutableArray<InstallerEvidence> installerEvidence =
+        [
+            .. selectedSnapshots.Concat(completedSnapshots)
+                .Select(static snapshot => snapshot.ToInstallerEvidence())
+                .Concat(suppliedEvidence)
+                .DistinctBy(static item => item.InstallerUrl, StringComparer.Ordinal),
+        ];
         ImmutableArray<AssetMappingCompletion> enrichedCompletions =
         [
             .. completions.Select(completion => completion with
@@ -830,6 +844,7 @@ internal sealed class ProductionMutationWorkflow(
             {
                 Assets = enriched,
                 InstallerArtifacts = installerArtifacts,
+                InstallerEvidence = installerEvidence,
                 ArtifactDirectory = artifactDirectory,
                 PolicyEvidence = policyEvidence,
             }, artifactDirectory),
@@ -840,6 +855,7 @@ internal sealed class ProductionMutationWorkflow(
                 ReleaseAssetCompletions = enrichedCompletions,
                 ReleaseAssetBindings = bindings,
                 InstallerArtifacts = installerArtifacts,
+                InstallerEvidence = installerEvidence,
                 ArtifactDirectory = artifactDirectory,
                 UsePreparedArtifactDirectory = true,
                 PolicyEvidence = policyEvidence,
@@ -849,7 +865,8 @@ internal sealed class ProductionMutationWorkflow(
     }
 
     // Artifacts acquired here are not re-acquired by the engine, so the payload dependency
-    // analysis produced during download would be lost unless it travels with the request.
+    // analysis produced during download would be lost unless it travels with the request, like
+    // the installer analysis in InstallerEvidence.
     private static PolicyEvidence CarryDependencyAnalyses(
         PolicyEvidence supplied,
         IEnumerable<ArtifactSnapshot> snapshots)
