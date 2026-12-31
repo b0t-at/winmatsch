@@ -391,6 +391,17 @@ public static partial class PackageVersionResolver
     }
 
     /// <summary>
+    /// Whether the URL part that <see cref="AnalyzeUrlVersion"/> reads first (the file name when it
+    /// carries a version, otherwise the release tag) contains the version as a bounded token.
+    /// </summary>
+    internal static bool ContainsAuthoritativeUrlVersionToken(Uri uri, string version)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return FindUrlVersionSources(uri).FirstOrDefault() is { } source
+            && ContainsVersionToken(source, version, rejectSuffixContinuation: true);
+    }
+
+    /// <summary>
     /// Whether any path segment of the URL embeds the version — literally, or as a regex-
     /// extracted token that is WinGet-equivalent to it (so <c>/v2026.08.18/</c> embeds
     /// <c>2026.8.18</c> despite the zero padding).

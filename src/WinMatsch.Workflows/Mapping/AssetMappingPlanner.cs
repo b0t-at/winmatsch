@@ -1446,6 +1446,17 @@ public static class AssetMappingPlanner
             return true;
         }
 
+        // The parser stops before a dotted non-numeric part such as the commit hash in
+        // "2026.12.07.0d730cb". The full target must sit in the same URL part the shorter version
+        // was read from, so a release path can never mask a mismatched file name.
+        if (normalizedTarget.Length > normalizedExtracted.Length
+            && normalizedTarget.StartsWith(normalizedExtracted, StringComparison.OrdinalIgnoreCase)
+            && normalizedTarget[normalizedExtracted.Length] == '.'
+            && PackageVersionResolver.ContainsAuthoritativeUrlVersionToken(uri, targetVersion))
+        {
+            return true;
+        }
+
         // Reverse direction: the URL carries the exact target plus a short numeric vendor
         // packaging revision (Converseen-0.15.2.7-1, meson-1.12.0-64). Only applies when the
         // target itself has no prerelease/build suffix, so a URL "1.2.3-dev.4" can never be
