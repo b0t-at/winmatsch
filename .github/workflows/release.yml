@@ -1,32 +1,60 @@
 name: Release
 
+# Called by release-please.yml, which also holds the per-tag concurrency lock.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing tag that has a draft release
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
 
 jobs:
   validate:
     name: Validate release tag
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # Draft releases are only visible to tokens with write access.
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Validate tag format
         shell: bash
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
-            echo "::error::Tag '$GITHUB_REF_NAME' is not a valid release tag (expected v<major>.<minor>.<patch>[-prerelease])."
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
+            echo "::error::Tag '$RELEASE_TAG' is not a valid release tag (expected v<major>.<minor>.<patch>[-prerelease])."
             exit 1
           fi
+
+      - name: Find draft release
+        id: draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.RELEASE_TAG) | "\(.id) \(.draft)"')
+          if grep -q ' false$' <<< "$releases"; then
+            echo "::error::Release '$RELEASE_TAG' is already published and will not be changed. To repair the download site, run the 'Publish download site' workflow with this tag."
+            exit 1
+          fi
+          if [[ ! "$releases" =~ ^([0-9]+)\ true$ ]]; then
+            echo "::error::Expected exactly one draft release for '$RELEASE_TAG', found: ${releases:-none}"
+            exit 1
+          fi
+          echo "release_id=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
 
       - name: Verify CLI project exists
         shell: bash
@@ -43,6 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
 
       - name: Set up .NET
@@ -97,6 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
 
       - name: Set up .NET
@@ -117,7 +147,7 @@ jobs:
             -p:PublishTrimmed=true \
             -p:EnableCompressionInSingleFile=true \
             -p:SuppressTrimAnalysisWarnings=false \
-            -p:Version=${GITHUB_REF_NAME#v} \
+            -p:Version="${RELEASE_TAG#v}" \
             --output "publish/$RID"
 
       - name: Verify publish output
@@ -153,8 +183,8 @@ jobs:
           esac
           version=$("$exe" --version)
           echo "winmatsch --version: $version"
-          if [[ "${version%%+*}" != "${GITHUB_REF_NAME#v}" ]]; then
-            echo "::error::Executable version '$version' does not match tag version '${GITHUB_REF_NAME#v}'."
+          if [[ "${version%%+*}" != "${RELEASE_TAG#v}" ]]; then
+            echo "::error::Executable version '$version' does not match tag version '${RELEASE_TAG#v}'."
             exit 1
           fi
           "$exe" --help > /dev/null
@@ -169,11 +199,11 @@ jobs:
           mkdir -p dist
           case "$RID" in
             win-*)
-              cp "publish/$RID/winmatsch.exe" "dist/winmatsch-${GITHUB_REF_NAME}-${RID}.exe"
+              cp "publish/$RID/winmatsch.exe" "dist/winmatsch-${RELEASE_TAG}-${RID}.exe"
               ;;
             *)
-              cp "publish/$RID/winmatsch" "dist/winmatsch-${GITHUB_REF_NAME}-${RID}"
-              chmod +x "dist/winmatsch-${GITHUB_REF_NAME}-${RID}"
+              cp "publish/$RID/winmatsch" "dist/winmatsch-${RELEASE_TAG}-${RID}"
+              chmod +x "dist/winmatsch-${RELEASE_TAG}-${RID}"
               ;;
           esac
 
@@ -186,14 +216,15 @@ jobs:
           retention-days: 1
 
   release:
-    name: Create draft release
-    needs: [gate, publish]
+    name: Publish GitHub release
+    needs: [validate, gate, publish]
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Create the draft release and upload its assets.
+      contents: write # Upload assets to the draft release and publish it.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
 
       - name: Download artifacts
@@ -211,12 +242,12 @@ jobs:
           cp LICENSE THIRD-PARTY-NOTICES.txt dist/
           cd dist
           expected=(
-            "winmatsch-$GITHUB_REF_NAME-win-x64.exe"
-            "winmatsch-$GITHUB_REF_NAME-win-arm64.exe"
-            "winmatsch-$GITHUB_REF_NAME-linux-x64"
-            "winmatsch-$GITHUB_REF_NAME-linux-arm64"
-            "winmatsch-$GITHUB_REF_NAME-osx-x64"
-            "winmatsch-$GITHUB_REF_NAME-osx-arm64"
+            "winmatsch-$RELEASE_TAG-win-x64.exe"
+            "winmatsch-$RELEASE_TAG-win-arm64.exe"
+            "winmatsch-$RELEASE_TAG-linux-x64"
+            "winmatsch-$RELEASE_TAG-linux-arm64"
+            "winmatsch-$RELEASE_TAG-osx-x64"
+            "winmatsch-$RELEASE_TAG-osx-arm64"
           )
           for f in "${expected[@]}"; do
             if [[ ! -f "$f" ]]; then
@@ -227,11 +258,64 @@ jobs:
           sha256sum "${expected[@]}" LICENSE THIRD-PARTY-NOTICES.txt > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      - name: Create draft GitHub release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          draft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: dist/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+      - name: Upload assets to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.validate.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          release_api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          if [[ "$(gh api "$release_api" --jq .draft)" != "true" ]]; then
+            echo "::error::Release '$RELEASE_TAG' was published while this run was building; its assets will not be changed."
+            exit 1
+          fi
+
+          # A retry replaces assets from an earlier attempt.
+          gh release upload "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+          find dist -mindepth 1 -maxdepth 1 -type f -printf '%f %s\n' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/expected-assets.txt"
+          gh api --paginate "$release_api/assets?per_page=100" \
+            --jq '.[] | select(.state == "uploaded") | "\(.name) \(.size)"' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/actual-assets.txt"
+          if ! diff -u "$RUNNER_TEMP/expected-assets.txt" "$RUNNER_TEMP/actual-assets.txt"; then
+            echo "::error::The draft release assets do not match the built files; the release was not published."
+            exit 1
+          fi
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.validate.outputs.release_id }}
+          PRERELEASE: ${{ contains(inputs.tag, '-') }}
+        run: |
+          set -euo pipefail
+          # "legacy" picks the latest release by date and version, so a late
+          # retry of an older tag does not take over "latest".
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false \
+            -F prerelease="$PRERELEASE" \
+            -f make_latest=legacy \
+            --jq '"Published \(.html_url)"'
+
+  download-site:
+    name: Start download site publication
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # Start the download site workflow.
+    steps:
+      # Publishing with GITHUB_TOKEN does not fire "release: published".
+      - name: Start download site workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          gh workflow run publish-azure-release.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$DEFAULT_BRANCH" \
+            -f tag="$RELEASE_TAG"

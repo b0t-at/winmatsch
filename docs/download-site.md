@@ -1,6 +1,6 @@
 # Download site (Azure Blob Storage + Front Door)
 
-The release workflow writes the complete winmatsch download site into the
+The publish workflow writes the complete winmatsch download site into the
 configured Azure Blob container (`winmatsch` in the current deployment). It is
 designed to sit behind **Azure Front Door** with that container mounted at the
 origin root. There is no web server and no compute: every URL is either a blob
@@ -178,8 +178,12 @@ is the tighter alternative.
 ### Suggested CI wiring
 
 The checked-in
-[publish workflow](../.github/workflows/publish-azure-release.yml) triggers on
-both `release: published` and `release: deleted`. Publication validates and
+[publish workflow](../.github/workflows/publish-azure-release.yml) runs in
+three cases: the release workflow starts it with the tag after it publishes a
+release, a person publishes a draft by hand (`release: published`), or a
+release is deleted (`release: deleted`). GitHub does not send
+`release: published` when a workflow publishes with `GITHUB_TOKEN`, so one
+release does not start it twice. Publication validates and
 uploads the GitHub release before synchronization; deletion runs only the
 synchronizer. Both paths log in through the `Release` environment's Entra OIDC
 federation. The manual input can safely backfill an already-published tag, or

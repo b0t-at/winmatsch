@@ -181,7 +181,7 @@ Keychain, or freedesktop Secret Service via `secret-tool`). See the
 | [Release guide](docs/release.md) | Version/tag policy, gates, packaging, v1 checklist |
 | [Contributing](CONTRIBUTING.md) | Local setup, tests, fixture policy, PR expectations |
 | [Security policy](SECURITY.md) | Reporting vulnerabilities |
-| [Changelog](CHANGELOG.md) | Unreleased scope |
+| [Changelog](CHANGELOG.md) | Changes in each release |
 
 ## License
 

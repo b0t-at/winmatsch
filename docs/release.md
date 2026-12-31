@@ -1,26 +1,54 @@
 # Release guide
 
+Releases are automated with
+[Release Please](https://github.com/googleapis/release-please). Merging the
+release pull request is the only manual step.
+
 ## Version and tag policy
 
-- The project follows semantic versioning and is currently **pre-1.0**
-  (`VersionPrefix` `0.9.3` in `Directory.Build.props`).
-- Releases are cut from tags of the form `v<major>.<minor>.<patch>`
-  (optionally `-<prerelease>`), e.g. `v0.2.0`. The release workflow rejects
-  malformed tags.
+- The project follows semantic versioning and is currently **pre-1.0**.
+- Current version: `0.9.3` <!-- x-release-please-version -->
+- Tags have the form `v<major>.<minor>.<patch>` (optionally `-<prerelease>`),
+  e.g. `v0.2.0`. The release workflow rejects malformed tags.
+- The version bump follows the commit titles on `main`. While the project is
+  0.x, `feat` and breaking changes raise the minor version. `fix`, `perf`, and
+  `revert` raise the patch version. Other types do not start a release. See
+  [CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests).
+- Release Please updates `VersionPrefix` in `Directory.Build.props`, the
+  version above, `.release-please-manifest.json`, and `CHANGELOG.md`. Do not
+  edit these by hand, and keep the `x-release-please` comments: they mark the
+  lines to update.
 - The tag version is stamped into the executable (`-p:Version`), so
   `winmatsch --version` of a release artifact prints the tag version plus
-  the commit SHA. Untagged builds print the `VersionPrefix` plus SHA.
-- Update `VersionPrefix` together with tagging so source builds after the
-  release report the right version.
+  the commit SHA. Other builds print the `VersionPrefix` plus SHA.
+- Do not push `v*` tags by hand. A pushed tag does not start a release.
+
+## How a release runs
+
+1. **Release pull request.** On each push to `main`,
+   `.github/workflows/release-please.yml` opens or updates a pull request
+   named `chore(main): release <version>` if there is something to release.
+2. **Tag and draft.** Merging that pull request makes the same workflow create
+   the tag and a **draft** GitHub release with the changelog entry as notes.
+3. **Build and publish.** It then calls `.github/workflows/release.yml` with
+   the tag. If every step passes, the release is published automatically.
+4. **Download site.** The release workflow starts **Publish download site**
+   for the tag.
+
+GitHub does not start workflows for tags and releases created with the built-in
+`GITHUB_TOKEN`. That is why steps 3 and 4 are started directly.
 
 ## What the release workflow does (`.github/workflows/release.yml`)
 
-The build path is triggered by pushing a `v*` tag:
+Every job checks out the tag.
 
-1. **Gate** (once, on Linux): validates the tag shape, fails hard if the CLI
-   project is missing, then restores, builds Release, and runs the complete
-   hermetic test suite including the E2E project.
-2. **Publish** (six jobs): for each RID — `win-x64`, `win-arm64`,
+1. **Validate:** checks the tag format, requires exactly one draft release for
+   the tag, refuses a tag that is already published, and fails hard if the CLI
+   project is missing.
+2. **Gate** (once, on Linux): restores, checks the third-party notices, builds
+   Release, and runs the complete hermetic test suite including the E2E
+   project.
+3. **Publish** (six jobs): for each RID — `win-x64`, `win-arm64`,
    `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64` — publishes a
    self-contained, trimmed, single-file executable with its managed
    assemblies compressed, trim-analysis warnings treated as errors, and the
@@ -31,17 +59,21 @@ The build path is triggered by pushing a `v*` tag:
    suffix; `--help`, `analyze --help`, `completion bash`, `config path`),
    then copies the raw executable to a deterministic release name
    `winmatsch-<tag>-<rid>` (`.exe` on Windows) — no zip/tar.gz wrapping.
-3. **Release** (once): downloads all six binaries, **fails if any expected
+4. **Release** (once): downloads all six binaries, **fails if any expected
    binary is missing**, adds the shared `LICENSE` and
    `THIRD-PARTY-NOTICES.txt` (published once, not per-platform, since they
-   are identical across RIDs), generates `SHA256SUMS.txt`, verifies it
-   (`sha256sum -c`), and creates a **draft** GitHub release with generated
-   notes. Publishing the draft is a manual, human step.
+   are identical across RIDs), generates and verifies `SHA256SUMS.txt`, and
+   uploads everything to the draft. It then checks that the draft has exactly
+   these files and publishes it. Tags with a `-<prerelease>` suffix are
+   published as pre-releases. The release notes are not changed.
+5. **Download site:** starts the workflow below for the tag.
 
 ## Azure publication and synchronization workflow (`.github/workflows/publish-azure-release.yml`)
 
-Publishing the GitHub release triggers the separate **Publish download site**
-workflow. It downloads and verifies the exact final asset set, publishes the
+The release workflow starts the separate **Publish download site** workflow
+after it publishes a release. Publishing a draft by hand in the GitHub UI
+triggers it too. Each release starts it once, and running it again for the same
+tag is safe. It downloads and verifies the exact final asset set, publishes the
 immutable version directory, then synchronizes the public catalog and stable
 download aliases with GitHub Releases. GitHub's published release list is the
 source of truth, and GitHub's `releases/latest` result selects `/latest`.
@@ -110,46 +142,62 @@ contract is documented in [download-site.md](download-site.md).
 
 ## Release checklist
 
-1. **Green main.** CI (build + full tests on Windows/Linux/macOS + format
-   check) must be green on the commit to release.
-2. **Version bump.** Set `VersionPrefix` in `Directory.Build.props` to the
-   release version; land it via PR.
-3. **Changelog.** Move the `Unreleased` section of
-   [CHANGELOG.md](../CHANGELOG.md) under the new version heading.
+1. **Green main.** CI must be green on the latest commit on `main`.
+2. **Start CI on the release pull request.** GitHub holds back workflows on
+   pull requests created with `GITHUB_TOKEN`. Select **Approve workflows to
+   run** in the merge box. This is needed again after each update.
+3. **Review the release pull request.** Check the version and the changelog
+   entry. To change an entry, edit the description of the merged pull request
+   it came from and add:
+
+   ```text
+   BEGIN_COMMIT_OVERRIDE
+   fix: the text you want
+   END_COMMIT_OVERRIDE
+   ```
+
+   The next push to `main`, or a manual run of **Release Please** with an empty
+   tag, updates the release pull request.
 4. **Docs sanity.** `README.md` and `docs/` must not promise anything the
-   tagged build does not do; re-check the command reference against
-   `--help`.
-5. **Tag.** `git tag v<version> && git push origin v<version>`.
-6. **Watch the tag workflow.** The gate, six publish jobs, and draft-release
-   job must succeed; any missing artifact fails the run by design.
-7. **Verify the draft.** Download at least one binary, check
-   `SHA256SUMS.txt`, run `winmatsch --version`, `--help`, and
-   `winmatsch analyze` against a local file.
-8. **Optional live E2E.** Opt-in live verification against the dedicated
+   build does not do; re-check the command reference against `--help`.
+5. **Optional live E2E.** Opt-in live verification against the dedicated
    test repository only (`WINMATSCH_E2E_TEST_REPOSITORY` /
    `WINMATSCH_E2E_LIVE_MUTATION=1` with the hard-allowlisted
    `b0t-at/winmatsch-e2e`); never against `microsoft/winget-pkgs`.
-9. **Publish the draft release.** This triggers the separate Azure publication
-   workflow; verify that its job updates the catalog successfully.
-   For a release that predates the Azure job, use **Run workflow** with its
-   published tag.
-10. **Self-submission (post-1.0 goal).** Once the project is stable enough
-    to publish to WinGet, use winmatsch itself:
-    `winmatsch new <Publisher>.winmatsch --version <version> --urls <release binary URL> --submit`.
+6. **Merge the release pull request.** There is no further approval: if all
+   checks pass, the release goes public.
+7. **Watch the runs.** **Release Please** and then **Publish download site**
+   must succeed.
+8. **Verify the release.** Download at least one binary, check
+   `SHA256SUMS.txt`, run `winmatsch --version`, `--help`, and
+   `winmatsch analyze` against a local file.
+9. **Self-submission (post-1.0 goal).** Once the project is stable enough
+   to publish to WinGet, use winmatsch itself:
+   `winmatsch new <Publisher>.winmatsch --version <version> --urls <release binary URL> --submit`.
 
-## Rollback and recovery
+To choose a version yourself, for example `1.0.0`, merge a commit with the line
+`Release-As: 1.0.0` at the end of its message.
 
-- **Before publishing the draft:** delete the draft release and the tag
-  (`git push origin :refs/tags/v<version>`), fix, re-tag. Azure Storage is not
-  changed until the GitHub release is published.
-- **After publishing:** prefer shipping a fixed `v<version+1>` because users
-  may already have downloaded the old artifact. To intentionally retract a
-  release, delete it in GitHub; the synchronization run archives its Azure
-  tree and removes it from the live catalog. Tag deletion is a separate GitHub
-  operation.
-- **Partial workflow failure:** the release job refuses to create a draft
-  unless all six binaries exist and verify, so a half-failed matrix cannot
-  produce an incomplete release; re-run the failed jobs.
+## Retry, rollback, and recovery
+
+- **A release run failed.** Nothing is public yet: the draft and the tag stay.
+  If the cause was temporary, re-run the failed jobs within one day, or run
+  **Actions > Release Please > Run workflow** with the tag. The retry builds
+  everything again and replaces assets from the earlier attempt. It refuses a
+  release that is already published.
+- **The tagged code is broken.** A retry builds the same tag, so it cannot
+  help. Merge a fix and release the next version. Delete the draft, but keep
+  the tag: Release Please needs it to find the last release.
+- **Release Please created the draft but then failed.** Retry with the tag as
+  above. If the merged release pull request still has the label
+  `autorelease: pending`, change it to `autorelease: tagged`; otherwise the
+  next push creates a second draft for the same tag.
+- **The release is public but the download site is not updated.** Run
+  **Actions > Publish download site > Run workflow** with the tag.
+- **A published release is bad.** Prefer shipping a fixed `v<version+1>`
+  because users may already have downloaded the old artifact. To retract a
+  release, delete it in GitHub but keep the tag; the synchronization run
+  archives its Azure tree and removes it from the live catalog.
 
 ## v1.0 checklist (not yet shipped)
 

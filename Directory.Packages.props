@@ -13,8 +13,8 @@
         naming the concrete blocker and how to re-evaluate it.
       * The LicenseNoticeTests drift-guard fails the build when a pin here has no
         attribution entry in THIRD-PARTY-NOTICES.txt. Version numbers in the notice are
-        refreshed mechanically with scripts/update-third-party-notices.py (the release
-        workflow enforces freshness with the check flag), so dependency bumps stay green.
+        refreshed mechanically with scripts/update-third-party-notices.py (CI and
+        the release workflow enforce freshness with the check flag).
   -->
   <ItemGroup>
     <!-- Core -->

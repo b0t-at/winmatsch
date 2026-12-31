@@ -11,8 +11,8 @@ namespace WinMatsch.Validation.Tests;
 /// *transitive* that appears is caught too) — must have an attribution entry. Attribution is
 /// checked by package identity, not exact version: adding a package requires human license
 /// review, while version refreshes are mechanical and owned by
-/// <c>scripts/update-third-party-notices.py</c> (enforced with <c>--check</c> by the release
-/// workflow), so dependency bumps do not fail CI.
+/// <c>scripts/update-third-party-notices.py</c> (enforced with <c>--check</c> by the CI format
+/// job and the release workflow).
 /// </summary>
 public sealed class LicenseNoticeTests
 {
