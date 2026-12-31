@@ -10,6 +10,21 @@ entries by hand; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests). Entries
 up to 0.9.3 were written by hand in the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.9.4](https://github.com/b0t-at/winmatsch/compare/v0.9.3...v0.9.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* do not add braces to GUID ProductCodes of non-MSI installers ([#96](https://github.com/b0t-at/winmatsch/issues/96)) ([39905a3](https://github.com/b0t-at/winmatsch/commit/39905a3e6d8c27d8d18b5a218e885ea29d79386b))
+* **inno:** read Inno Setup 6.5 and 6.6 installers ([#106](https://github.com/b0t-at/winmatsch/issues/106)) ([4e0a46e](https://github.com/b0t-at/winmatsch/commit/4e0a46ea0dbf4d962fc88068b80078e25b3d384f)), refs [#99](https://github.com/b0t-at/winmatsch/issues/99)
+* keep duplicate detection within its limits on a busy upstream ([#105](https://github.com/b0t-at/winmatsch/issues/105)) ([1f81495](https://github.com/b0t-at/winmatsch/commit/1f81495b3bfce7afc8994d7360c7d0803589a636)), refs [#24](https://github.com/b0t-at/winmatsch/issues/24)
+* **mapping:** accept URLs with the exact suffixed target version ([#110](https://github.com/b0t-at/winmatsch/issues/110)) ([7dbedc9](https://github.com/b0t-at/winmatsch/commit/7dbedc9ff834a3b5b7b2ae7f9b01a875126ed7a3)), refs [#103](https://github.com/b0t-at/winmatsch/issues/103)
+* **mapping:** allow one installer URL for several architectures ([#108](https://github.com/b0t-at/winmatsch/issues/108)) ([0dbb86d](https://github.com/b0t-at/winmatsch/commit/0dbb86d8945755da09bae8ce37dd5e5c1dd3ee17)), refs [#101](https://github.com/b0t-at/winmatsch/issues/101)
+* **mapping:** keep NSIS-based portable files portable ([#109](https://github.com/b0t-at/winmatsch/issues/109)) ([fab9b00](https://github.com/b0t-at/winmatsch/commit/fab9b00ddee52ef9b80798420a4bb806bbeefe06)), refs [#102](https://github.com/b0t-at/winmatsch/issues/102)
+* **rules:** check .NET dependencies only for the started program ([#111](https://github.com/b0t-at/winmatsch/issues/111)) ([ba4e70c](https://github.com/b0t-at/winmatsch/commit/ba4e70c24266ed89e51a884b526fe717c23bfc9c)), refs [#104](https://github.com/b0t-at/winmatsch/issues/104)
+* **update:** take product codes from the new installer ([#113](https://github.com/b0t-at/winmatsch/issues/113)) ([682a673](https://github.com/b0t-at/winmatsch/commit/682a6739ba3c9df68983313be2d1d622e81e43dc)), refs [#98](https://github.com/b0t-at/winmatsch/issues/98)
+* **validation:** use one archive size limit for analysis and validation ([#107](https://github.com/b0t-at/winmatsch/issues/107)) ([1924c9d](https://github.com/b0t-at/winmatsch/commit/1924c9dca670e61315bea1ed77c782b7c1418ea6)), refs [#100](https://github.com/b0t-at/winmatsch/issues/100)
+
 ## [0.9.3] - 2026-12-22
 
 ### Fixed
