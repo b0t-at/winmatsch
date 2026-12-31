@@ -7,7 +7,7 @@ release pull request is the only manual step.
 ## Version and tag policy
 
 - The project follows semantic versioning and is currently **pre-1.0**.
-- Current version: `0.9.3` <!-- x-release-please-version -->
+- Current version: `0.9.4` <!-- x-release-please-version -->
 - Tags have the form `v<major>.<minor>.<patch>` (optionally `-<prerelease>`),
   e.g. `v0.2.0`. The release workflow rejects malformed tags.
 - The version bump follows the commit titles on `main`. While the project is
