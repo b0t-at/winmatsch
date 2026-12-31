@@ -75,9 +75,24 @@ public sealed class Arp1VersionTemplateRule : IRule
             return;
         }
 
+        SplitRootEntriesWithDifferentUpgradeCodes(context, manifest);
         if (manifest.AppsAndFeaturesEntries is { } rootEntries)
         {
-            ProcessEntries(context, rootEntries, oldVersion, newVersion, installerIndex: null, analysisEntries: null, new(declaredRootCode, manifest.ProductCode, Analyzed: null), previousEntries: PreviousRootEntries(context));
+            Installer?[] inheriting =
+            [
+                .. (manifest.Installers ?? [])
+                    .Where(static installer => installer.AppsAndFeaturesEntries is null)
+                    .Select(installer => FindAnalysisInstaller(context, manifest, installer)),
+            ];
+            ProcessEntries(
+                context,
+                rootEntries,
+                oldVersion,
+                newVersion,
+                installerIndex: null,
+                (entry, index) => AgreedAnalysisEntry(entry, index, rootEntries.Count, inheriting),
+                new(declaredRootCode, manifest.ProductCode, Analyzed: null),
+                previousEntries: PreviousRootEntries(context));
         }
 
         if (manifest.Installers is not { } installers)
@@ -120,7 +135,7 @@ public sealed class Arp1VersionTemplateRule : IRule
                 oldVersion,
                 newVersion,
                 i,
-                analysisEntries,
+                (entry, index) => FindAnalysisArpEntry(entry, index, entries.Count, analysisEntries),
                 new(declaredCodes[i], installer.ProductCode ?? manifest.ProductCode, analysisInstaller?.ProductCode),
                 previousMatch?.AppsAndFeaturesEntries);
         }
@@ -211,6 +226,84 @@ public sealed class Arp1VersionTemplateRule : IRule
             ? EffectiveInstallerValues.GetNestedInstallerType(manifest, installer)
             : EffectiveInstallerValues.GetInstallerType(manifest, installer);
 
+    /// <summary>
+    /// Root entries describe every installer without own entries. When their evidence names
+    /// different UpgradeCodes, no root value could be right for all of them, so each gets its own
+    /// copy, which is then refreshed like any other installer entry.
+    /// </summary>
+    private void SplitRootEntriesWithDifferentUpgradeCodes(ManifestContext context, InstallerManifest manifest)
+    {
+        if (manifest.AppsAndFeaturesEntries is not { Count: > 0 } entries)
+        {
+            return;
+        }
+
+        Installer[] inheriting =
+            [.. (manifest.Installers ?? []).Where(static installer => installer.AppsAndFeaturesEntries is null)];
+        bool HasDifferentCodes(AppsAndFeaturesEntry entry, int index)
+        {
+            if (entry.UpgradeCode is not { } current)
+            {
+                return false;
+            }
+
+            string[] codes =
+            [
+                .. inheriting.Select(installer => FindAnalysisArpEntry(
+                    entry,
+                    index,
+                    entries.Count,
+                    FindAnalysisInstaller(context, manifest, installer)?.AppsAndFeaturesEntries)?.UpgradeCode is { } analyzed
+                    && !string.IsNullOrWhiteSpace(analyzed) ? analyzed : current),
+            ];
+            return codes.Any(code => !IsSameProductCode(code, codes[0]));
+        }
+
+        if (!entries.Where(HasDifferentCodes).Any())
+        {
+            return;
+        }
+
+        foreach (Installer installer in inheriting)
+        {
+            installer.AppsAndFeaturesEntries = [.. entries.Select(ManifestValues.CloneAppsAndFeaturesEntry)];
+        }
+
+        manifest.AppsAndFeaturesEntries = null;
+        AddIdentityEvidence(context, "root", nameof(manifest.AppsAndFeaturesEntries));
+    }
+
+    /// <summary>
+    /// The analyzed values that all installers inheriting a root entry share; a value on which
+    /// they differ, or that one of them lacks, stays null.
+    /// DisplayName is left out: for Inno Setup the analysis has the application name, but Windows
+    /// shows "App version 1.2.3" by default, so the version in the declared name is templated.
+    /// </summary>
+    private static AppsAndFeaturesEntry? AgreedAnalysisEntry(
+        AppsAndFeaturesEntry entry,
+        int index,
+        int entryCount,
+        Installer?[] analyzedInstallers)
+    {
+        AppsAndFeaturesEntry?[] matches =
+            [.. analyzedInstallers.Select(installer => FindAnalysisArpEntry(entry, index, entryCount, installer?.AppsAndFeaturesEntries))];
+        if (matches is not [{ } first, ..] || matches.Contains(null))
+        {
+            return null;
+        }
+
+        T? Agreed<T>(Func<AppsAndFeaturesEntry, T?> select)
+            => matches.All(match => EqualityComparer<T?>.Default.Equals(select(match!), select(first))) ? select(first) : default;
+
+        return new AppsAndFeaturesEntry
+        {
+            DisplayVersion = Agreed(static item => item.DisplayVersion),
+            ProductCode = Agreed(static item => item.ProductCode),
+            UpgradeCode = Agreed(static item => item.UpgradeCode),
+            InstallerType = Agreed(static item => item.InstallerType),
+        };
+    }
+
     private static List<AppsAndFeaturesEntry>? PreviousRootEntries(ManifestContext context)
         => context.Previous?.Installer.AppsAndFeaturesEntries;
 
@@ -254,7 +347,7 @@ public sealed class Arp1VersionTemplateRule : IRule
         string oldVersion,
         string newVersion,
         int? installerIndex,
-        IReadOnlyList<AppsAndFeaturesEntry>? analysisEntries,
+        Func<AppsAndFeaturesEntry, int, AppsAndFeaturesEntry?> findAnalysisEntry,
         ProductCodeRefresh productCode,
         List<AppsAndFeaturesEntry>? previousEntries)
     {
@@ -263,11 +356,7 @@ public sealed class Arp1VersionTemplateRule : IRule
         for (int e = 0; e < entries.Count; e++)
         {
             AppsAndFeaturesEntry entry = entries[e];
-            AppsAndFeaturesEntry? analysisEntry = FindAnalysisArpEntry(
-                entry,
-                e,
-                entries.Count,
-                analysisEntries);
+            AppsAndFeaturesEntry? analysisEntry = findAnalysisEntry(entry, e);
             entry.DisplayName = Template(
                 context, entry.DisplayName, analysisEntry?.DisplayName, oldVersion, newVersion,
                 location, $"{fieldPrefix}AppsAndFeaturesEntries[{e}].DisplayName",

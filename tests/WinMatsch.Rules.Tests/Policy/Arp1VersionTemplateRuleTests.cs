@@ -627,6 +627,73 @@ public class Arp1VersionTemplateRuleTests
         Assert.Empty(context.Findings);
     }
 
+    [Fact]
+    public void A_root_arp_entry_takes_the_values_that_all_installers_share()
+    {
+        // ZugferdCommunity.QubaViewer 2.1.0 changed its UpgradeCode, declared in a root entry (issue #115).
+        (PackageManifests current, ManifestContext context) = CreateRootEntryUpdate("Upgrade-New", "Upgrade-New");
+
+        _rule.Apply(context);
+
+        AppsAndFeaturesEntry entry = Assert.Single(current.Installer.AppsAndFeaturesEntries!);
+        Assert.Equal("Upgrade-New", entry.UpgradeCode);
+        Assert.Equal("1.3.0.7", entry.DisplayVersion);
+        Assert.Equal("App version 1.3.0", entry.DisplayName);
+        Assert.All(current.Installer.Installers!, static installer => Assert.Null(installer.AppsAndFeaturesEntries));
+    }
+
+    [Theory]
+    [InlineData("Upgrade-X64", "Upgrade-Arm64", "Upgrade-Arm64")]
+    [InlineData("Upgrade-X64", null, "Upgrade-Old")]
+    public void A_root_arp_entry_is_split_when_the_upgrade_codes_differ(string x64, string? arm64, string expectedArm64)
+    {
+        (PackageManifests current, ManifestContext context) = CreateRootEntryUpdate(x64, arm64);
+
+        _rule.Apply(context);
+
+        Assert.Null(current.Installer.AppsAndFeaturesEntries);
+        Assert.Equal(
+            [x64, expectedArm64],
+            current.Installer.Installers!.Select(static installer => Assert.Single(installer.AppsAndFeaturesEntries!).UpgradeCode));
+    }
+
+    private static (PackageManifests Current, ManifestContext Context) CreateRootEntryUpdate(string x64Code, string? arm64Code)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0");
+        Installer x64 = current.Installer.Installers![0];
+        x64.Architecture = Architecture.X64;
+        var arm64 = new Installer
+        {
+            Architecture = Architecture.Arm64,
+            InstallerType = x64.InstallerType,
+            InstallerUrl = "https://example.test/arm64.msi",
+        };
+        current.Installer.Installers.Add(arm64);
+        current.Installer.AppsAndFeaturesEntries =
+            [new AppsAndFeaturesEntry { DisplayName = "App version 1.2.0", DisplayVersion = "1.2.0", UpgradeCode = "Upgrade-Old" }];
+        InstallerEvidence[] evidence =
+        [
+            .. new[] { (Installer: x64, Code: (string?)x64Code), (Installer: arm64, Code: arm64Code) }
+                .Select(static item => new InstallerEvidence
+                {
+                    InstallerUrl = item.Installer.InstallerUrl!,
+                    Analysis = new InstallerAnalysis
+                    {
+                        Format = DetectedInstallerFormat.Msi,
+                        Installers =
+                        [
+                            new Installer
+                            {
+                                AppsAndFeaturesEntries =
+                                    [new AppsAndFeaturesEntry { DisplayName = "App", DisplayVersion = "1.3.0.7", UpgradeCode = item.Code }],
+                            },
+                        ],
+                    },
+                }),
+        ];
+        return (current, TestManifests.CreateContext(current, previous: previous, evidence: evidence));
+    }
+
     private static (PackageManifests Current, PackageManifests Previous) CreateTypeChange(
         InstallerType before,
         InstallerType after,
