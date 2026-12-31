@@ -42,6 +42,16 @@ Symptoms: `token add` fails, or `token status` reports no storage backend.
   `freshnessDelay` (see [configuration](configuration.md#key-semantics)) so
   submission waits until the release stops changing.
 
+## Asset URL version does not match the target version
+
+`MAP_VERSION_DISCONTINUITY` means the version in the installer URL is not the
+target version. winmatsch reads the file name first and the release tag only
+when the file name carries no version. A target with a dotted suffix that is
+not numeric, such as `2026.12.07.0d730cb`, is accepted when that part of the
+URL contains the complete target version. Check `--version` and the URL if the
+error appears; a release tag never overrides a different version in the file
+name.
+
 ## "Installer bytes changed behind a stable URL"
 
 The cache stores the hash of every downloaded payload. If the same URL later

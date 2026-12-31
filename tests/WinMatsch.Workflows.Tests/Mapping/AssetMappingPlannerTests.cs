@@ -1181,6 +1181,46 @@ public sealed class AssetMappingPlannerTests
             static diagnostic => diagnostic.Code == "MAP_VERSION_DISCONTINUITY");
     }
 
+    [Theory]
+    [InlineData("v2026.12.07.0d730cb/RobloxStudioModManager.exe")]
+    [InlineData("v2026.12.07.0d730cb/RobloxStudioModManager-2026.12.07.0d730cb-x64.exe")]
+    [InlineData("latest/RobloxStudioModManager_2026_12_07_0d730cb.exe")]
+    public void Exact_target_version_with_dotted_hash_does_not_report_discontinuity(string path)
+    {
+        DiscoveredAsset asset = AtUrl(
+            Asset("RobloxStudioModManager.exe", InstallerType.Portable, Architecture.X64),
+            $"https://example.test/download/{path}");
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request([asset], version: "2026.12.07.0d730cb"));
+
+        Assert.True(plan.CanApply);
+        Assert.DoesNotContain(
+            plan.Diagnostics,
+            static diagnostic => diagnostic.Code == "MAP_VERSION_DISCONTINUITY");
+    }
+
+    [Theory]
+    [InlineData("v2026.12.07/tool.exe")]
+    [InlineData("v2026.12.07.1a2b3c4/tool.exe")]
+    [InlineData("v2026.12.07.0d730cbf/tool.exe")]
+    [InlineData("v2026.12.07.0d730cb.5/tool.exe")]
+    [InlineData("v2026.12.07.0d730cb-beta/tool.exe")]
+    [InlineData("v2026.12.07.0d730cb/tool-2026.12.07.exe")]
+    [InlineData("v2026.12.07.0d730cb/tool-2026.12.exe")]
+    public void Different_or_shorter_version_than_dotted_hash_target_still_reports_discontinuity(string path)
+    {
+        DiscoveredAsset asset = AtUrl(
+            Asset("tool.exe", InstallerType.Portable, Architecture.X64),
+            $"https://example.test/download/{path}");
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request([asset], version: "2026.12.07.0d730cb"));
+
+        Assert.False(plan.CanApply);
+        Assert.Contains(
+            plan.Diagnostics,
+            static diagnostic => diagnostic.Code == "MAP_VERSION_DISCONTINUITY");
+    }
+
     [Fact]
     public void Different_release_path_version_still_reports_discontinuity()
     {
