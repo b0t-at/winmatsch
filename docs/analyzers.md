@@ -35,6 +35,11 @@ confidence, values derived from a raw download alone carry `medium`
 confidence, and low-confidence situations surface as questions or human
 escalation rather than silent guesses.
 
+A portable application packed as an NSIS executable is analyzed as `Nullsoft`.
+`update` keeps it `portable` only when the file name contains the word
+`portable` and the previous version listed the file with the same name, apart
+from the version, as `portable`. In every other case the analyzed type wins.
+
 For generic/portable EXEs and a ZIP with exactly one analyzed nested payload,
 version resolution considers a trustworthy PE `ProductVersion` first and then
 the separately captured `FileVersion`. Placeholder, internal, all-zero, and

@@ -740,6 +740,7 @@ public static class AssetMappingPlanner
             ?
             [
                 .. analysis.InstallerShapes
+                    .Select(shape => KeepPortableWrapperType(asset, shape, request))
                     .OrderBy(static shape => shape.Architecture)
                     .ThenBy(static shape => shape.InstallerType)
                     .ThenBy(static shape => shape.Scope)
@@ -993,6 +994,41 @@ public static class AssetMappingPlanner
             ".zip" => InstallerType.Zip,
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// A portable application can be packed as a self-extracting NSIS executable, which analysis
+    /// correctly reports as <see cref="InstallerType.Nullsoft"/>. The bytes alone cannot tell it
+    /// from a setup, so it stays portable only when its name says so and the previous version
+    /// listed the file of the same version-neutral name as portable.
+    /// </summary>
+    private static AnalyzedInstallerShape KeepPortableWrapperType(
+        DiscoveredAsset asset,
+        AnalyzedInstallerShape shape,
+        AssetMappingRequest request)
+    {
+        if (shape.InstallerType != InstallerType.Nullsoft
+            || asset.Analysis?.Format != DetectedInstallerFormat.Nullsoft
+            || !ContainsBounded(asset.AssetName, "portable")
+            || request.Version.Version is not { } targetVersion)
+        {
+            return shape;
+        }
+
+        string assetName = NormalizeAssetName(asset.AssetName, targetVersion);
+        PreviousInstallerEntry[] continued =
+        [
+            .. request.PreviousInstallers.Where(previous => string.Equals(
+                NormalizeAssetName(
+                    Uri.UnescapeDataString(previous.Url.Segments[^1]),
+                    previous.PackageVersion),
+                assetName,
+                StringComparison.OrdinalIgnoreCase)),
+        ];
+        return continued.Length > 0
+            && continued.All(static previous => previous.InstallerType == InstallerType.Portable)
+                ? shape with { InstallerType = InstallerType.Portable }
+                : shape;
     }
 
     private static void ApplySiblingCoverage(
