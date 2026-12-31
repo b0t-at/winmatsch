@@ -192,6 +192,60 @@ public sealed class AssetMappingPlannerTests
             plan.Decisions.Select(static decision => decision.Installer?.InstallerType).Order());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Portable_nsis_wrapper_stays_portable_beside_its_installer(bool allowStructuralRewrite)
+    {
+        ImmutableArray<PreviousInstallerEntry> previous =
+        [
+            Previous(0, "https://example.test/1.0.0/Tool-Portable-1.0.0.exe", Architecture.X64, InstallerType.Portable),
+            Previous(1, "https://example.test/1.0.0/Tool-Installer-1.0.0.exe", Architecture.X64, InstallerType.Nullsoft),
+        ];
+        ImmutableArray<DiscoveredAsset> assets =
+        [
+            NsisAsset("Tool-Portable-2.0.0.exe"),
+            NsisAsset("Tool-Installer-2.0.0.exe"),
+        ];
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request(assets, previous) with
+        {
+            AllowStructuralRewrite = allowStructuralRewrite,
+        });
+
+        Assert.True(plan.CanApply);
+        Assert.Equal(2, plan.Decisions.Length);
+        Assert.Equal(InstallerType.Portable, plan.Decisions[0].Installer!.InstallerType);
+        Assert.Equal(assets[0].DownloadUri, plan.Decisions[0].Installer!.Url);
+        Assert.Equal(InstallerType.Nullsoft, plan.Decisions[1].Installer!.InstallerType);
+        Assert.Equal(assets[1].DownloadUri, plan.Decisions[1].Installer!.Url);
+    }
+
+    [Theory]
+    [InlineData("Tool-Portable-1.0.0.exe", InstallerType.Nullsoft, "Tool-Portable-2.0.0.exe")]
+    [InlineData("Tool-1.0.0.exe", InstallerType.Portable, "Tool-2.0.0.exe")]
+    [InlineData("Tool-1.0.0.exe", InstallerType.Portable, "Tool-Portable-2.0.0.exe")]
+    [InlineData("Other-Portable-1.0.0.exe", InstallerType.Portable, "Tool-Portable-2.0.0.exe")]
+    public void Nsis_executable_without_matching_portable_history_keeps_its_analyzed_type(
+        string previousName,
+        InstallerType previousType,
+        string assetName)
+    {
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request(
+            [NsisAsset(assetName)],
+            [Previous(0, $"https://example.test/1.0.0/{previousName}", Architecture.X64, previousType)]));
+
+        if (previousType == InstallerType.Nullsoft)
+        {
+            Assert.Equal(InstallerType.Nullsoft, Assert.Single(plan.Decisions).Installer!.InstallerType);
+        }
+        else
+        {
+            Assert.False(plan.CanApply);
+            Assert.Contains(plan.Diagnostics, static diagnostic => diagnostic.Code == "MAP_STRUCTURAL_REWRITE");
+        }
+    }
+
     [Fact]
     public void Duplicate_compatible_candidates_block_unattended_mapping()
     {
@@ -2175,6 +2229,18 @@ public sealed class AssetMappingPlannerTests
             InstallerType = type,
             PackageVersion = new("1.0.0"),
         };
+
+    private static DiscoveredAsset NsisAsset(string name)
+    {
+        DiscoveredAsset asset = Asset(name, InstallerType.Nullsoft, Architecture.X64);
+        return asset with
+        {
+            Analysis = asset.Analysis! with
+            {
+                Format = DetectedInstallerFormat.Nullsoft,
+            },
+        };
+    }
 
     private static PreviousInstallerEntry GitHubPrevious(
         int position,
