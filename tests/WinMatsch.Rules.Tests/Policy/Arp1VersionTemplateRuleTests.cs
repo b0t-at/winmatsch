@@ -576,4 +576,69 @@ public class Arp1VersionTemplateRuleTests
         Assert.Equal(2, context.Changes.Count);
         Assert.All(context.Changes, static change => Assert.Equal(RuleChangeConfidence.Medium, change.Confidence));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_code_of_a_replaced_installer_type_is_dropped_without_evidence(bool atRoot)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateTypeChange(
+            InstallerType.Nullsoft, InstallerType.Inno, atRoot);
+
+        ManifestContext context = PolicyTestSupport.RunViaPipeline(_rule, current, RuleMode.Apply, previous);
+
+        InstallerFieldsBase declaring = atRoot ? current.Installer : current.Installer.Installers![0];
+        Assert.Null(current.Installer.ProductCode);
+        Assert.Null(current.Installer.Installers![0].ProductCode);
+        Assert.Null(declaring.AppsAndFeaturesEntries![0].ProductCode);
+        Assert.Contains("was dropped", Assert.Single(context.Findings).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_code_of_a_replaced_installer_type_is_refreshed_with_evidence()
+    {
+        // Benbuck.Finestray 0.6 moved from NSIS to Inno Setup (issue #98).
+        (PackageManifests current, PackageManifests previous) = CreateTypeChange(
+            InstallerType.Nullsoft, InstallerType.Inno, atRoot: true);
+        ManifestContext context = TestManifests.CreateContext(
+            current,
+            previous: previous,
+            evidence: [ProductCodeEvidence(current.Installer.Installers![0], "New_is1")]);
+
+        _rule.Apply(context);
+
+        Assert.Equal("New_is1", current.Installer.ProductCode);
+        Assert.Equal("New_is1", current.Installer.AppsAndFeaturesEntries![0].ProductCode);
+        Assert.Empty(context.Findings);
+    }
+
+    [Theory]
+    [InlineData(InstallerType.Msi, InstallerType.Wix)]
+    [InlineData(InstallerType.Exe, InstallerType.Inno)]
+    [InlineData(InstallerType.Nullsoft, InstallerType.Nullsoft)]
+    public void A_code_is_kept_when_the_installer_types_are_compatible(InstallerType before, InstallerType after)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateTypeChange(before, after, atRoot: true);
+        ManifestContext context = TestManifests.CreateContext(current, previous: previous);
+
+        _rule.Apply(context);
+
+        Assert.Equal("OldKey", current.Installer.ProductCode);
+        Assert.Empty(context.Findings);
+    }
+
+    private static (PackageManifests Current, PackageManifests Previous) CreateTypeChange(
+        InstallerType before,
+        InstallerType after,
+        bool atRoot)
+    {
+        (PackageManifests current, PackageManifests previous) = CreateUpdate("1.2.0", "1.3.0");
+        current.Installer.Installers![0].InstallerType = after;
+        previous.Installer.Installers![0].InstallerType = before;
+        previous.Installer.ProductCode = "OldKey";
+        InstallerFieldsBase declaring = atRoot ? current.Installer : current.Installer.Installers[0];
+        declaring.ProductCode = "OldKey";
+        declaring.AppsAndFeaturesEntries = [new AppsAndFeaturesEntry { ProductCode = "OldKey" }];
+        return (current, previous);
+    }
 }

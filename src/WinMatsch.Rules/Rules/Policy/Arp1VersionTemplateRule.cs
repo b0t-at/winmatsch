@@ -16,7 +16,9 @@ namespace WinMatsch.Rules.Policy;
 /// stale just because the declared package version string did not change. A ProductCode is
 /// refreshed wherever it is declared (installer, ARP entry or manifest root, where WM0001 hoists
 /// shared values); when analysis yields none, a bounded dotted occurrence of the previous
-/// version in it is templated as a fallback, but never against contradicting evidence.
+/// version in it is templated as a fallback, but never against contradicting evidence. When
+/// analysis yields none and the installer technology changed (for example NSIS to Inno Setup), the
+/// carried code names a product the new installer cannot register, so it is dropped and reported.
 /// </summary>
 public sealed class Arp1VersionTemplateRule : IRule
 {
@@ -35,6 +37,8 @@ public sealed class Arp1VersionTemplateRule : IRule
         InstallerManifest manifest = context.Manifests.Installer;
         string? oldVersion = context.Previous?.Installer.PackageVersion?.Value;
         string? newVersion = manifest.PackageVersion?.Value;
+
+        DropCodesOfReplacedInstallerTypes(context, manifest);
 
         // What each shape declared before the refresh: an ARP entry repeating that code names the
         // same product and follows it, any other entry (e.g. a wrapped MSI) does not.
@@ -121,6 +125,91 @@ public sealed class Arp1VersionTemplateRule : IRule
                 previousMatch?.AppsAndFeaturesEntries);
         }
     }
+
+    /// <summary>
+    /// Removes carried product codes that belong to another installer technology and have no
+    /// analyzed replacement. Installers that inherit a root code keep it as long as one of them
+    /// can still use it.
+    /// </summary>
+    private void DropCodesOfReplacedInstallerTypes(ManifestContext context, InstallerManifest manifest)
+    {
+        if (context.Previous?.Installer is not { } previous || manifest.Installers is not { Count: > 0 } installers)
+        {
+            return;
+        }
+
+        bool IsStale(Installer installer, string code)
+            => string.IsNullOrWhiteSpace(FindAnalysisInstaller(context, manifest, installer)?.ProductCode)
+                && BelongsToReplacedType(previous, EffectiveType(manifest, installer), code);
+
+        for (int i = 0; i < installers.Count; i++)
+        {
+            if (installers[i].ProductCode is { } code && IsStale(installers[i], code))
+            {
+                Drop(installers[i], $"Installers[{i}]", $"Installers[{i}].");
+            }
+        }
+
+        Installer[] inheriting = [.. installers.Where(static installer => installer.ProductCode is null)];
+        if (manifest.ProductCode is { } root
+            && inheriting.Length > 0
+            && inheriting.All(installer => IsStale(installer, root)))
+        {
+            Drop(manifest, "root", string.Empty);
+        }
+
+        void Drop(InstallerFieldsBase shape, string location, string pathPrefix)
+        {
+            string code = shape.ProductCode!;
+            shape.ProductCode = null;
+            Report($"{pathPrefix}{nameof(shape.ProductCode)}");
+            for (int e = 0; e < (shape.AppsAndFeaturesEntries?.Count ?? 0); e++)
+            {
+                AppsAndFeaturesEntry entry = shape.AppsAndFeaturesEntries![e];
+                if (entry.ProductCode is { } entryCode && IsSameProductCode(entryCode, code))
+                {
+                    entry.ProductCode = null;
+                    Report($"{pathPrefix}AppsAndFeaturesEntries[{e}].{nameof(entry.ProductCode)}");
+                }
+            }
+
+            context.AddFinding(this, RuleSeverity.Warning,
+                $"ProductCode '{code}' was dropped: the installer type changed and no new code could be read from the installer.",
+                location);
+
+            void Report(string fieldPath) => context.AddChangeEvidence(
+                this,
+                ManifestContext.GetInstallerManifestPath(context.Manifests),
+                fieldPath,
+                "installer type changed since the previous version",
+                RuleChangeConfidence.High);
+        }
+    }
+
+    /// <summary>Whether the previous version used the code, and only for incompatible installer types.</summary>
+    private static bool BelongsToReplacedType(InstallerManifest previous, InstallerType? type, string code)
+    {
+        if (type is not { } currentType)
+        {
+            return false;
+        }
+
+        InstallerType?[] owners =
+        [
+            .. (previous.Installers ?? [])
+                .Where(installer => (installer.ProductCode ?? previous.ProductCode) is { } owned && IsSameProductCode(owned, code))
+                .Select(installer => EffectiveType(previous, installer)),
+        ];
+        return owners.Length > 0
+            && owners.All(owner => owner is { } ownerType
+                && !TypesCompatible(currentType, ownerType)
+                && !TypesCompatible(ownerType, currentType));
+    }
+
+    private static InstallerType? EffectiveType(InstallerManifest manifest, Installer installer)
+        => EffectiveInstallerValues.GetInstallerType(manifest, installer) is InstallerType.Zip
+            ? EffectiveInstallerValues.GetNestedInstallerType(manifest, installer)
+            : EffectiveInstallerValues.GetInstallerType(manifest, installer);
 
     private static List<AppsAndFeaturesEntry>? PreviousRootEntries(ManifestContext context)
         => context.Previous?.Installer.AppsAndFeaturesEntries;

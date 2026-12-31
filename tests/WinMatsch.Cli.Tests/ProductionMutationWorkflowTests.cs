@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using WinMatsch.Analysis.Tests;
 using WinMatsch.Cli.Hosting;
 using WinMatsch.Cli.Tests.Maintenance;
 using WinMatsch.Core;
@@ -87,6 +88,67 @@ public sealed class ProductionMutationWorkflowTests
         Assert.Equal(
             update.ReleaseAssetBindings,
             Assert.IsType<UpdateOperationRequest>(reused).ReleaseAssetBindings);
+    }
+
+    [Fact]
+    public async Task Prepared_update_takes_the_product_code_from_the_new_msi()
+    {
+        // The engine does not analyze prepared files again, so the analysis has to travel with
+        // the request; otherwise every update keeps the previous ProductCode (issue #98).
+        const string oldCode = "{11111111-1111-1111-1111-111111111111}";
+        const string newCode = "{22222222-2222-2222-2222-222222222222}";
+        using var temporary = new TemporaryDirectory();
+        WritePackage(temporary.Path, new Installer
+        {
+            Architecture = Architecture.X64,
+            InstallerType = InstallerType.Wix,
+            Scope = Scope.Machine,
+            InstallerUrl = "https://example.test/1.0.0/app.msi",
+            InstallerSha256 = new Sha256Hash(new string('A', 64)),
+            ProductCode = oldCode,
+        });
+        var handler = new StaticResponseHandler(MsiFixtures.BuildMsi(
+        [
+            ("ProductCode", newCode),
+            ("ProductName", "App"),
+            ("ProductVersion", "2.0.0"),
+            ("Manufacturer", "Example"),
+            ("ALLUSERS", "1"),
+        ]));
+        using var downloader = new InstallerDownloader(handler);
+        using ProductionMutationWorkflow workflow = CreateWorkflow(temporary.Path);
+        var releases = new DirectWorkflowReleaseSource();
+        (WorkflowOperationRequest prepared, _) = await workflow.EnrichAssetsAsync(
+            new UpdateOperationRequest
+            {
+                OutputDirectory = temporary.Path,
+                PackageIdentifier = new PackageIdentifier("Example.App"),
+                PreviousVersion = new PackageVersion("1.0.0"),
+                PackageVersion = "2.0.0",
+                Release = new(null, [new("https://example.test/2.0.0/app.msi")], []),
+                NetworkValidationMode = NetworkValidationMode.Skip,
+            },
+            releases,
+            downloader,
+            previousInstallers: [],
+            TestContext.Current.CancellationToken);
+
+        WorkflowOperationResult result = await WorkflowProductionComposition
+            .CreateLocalEngine(downloader, releases)
+            .UpdateAsync((UpdateOperationRequest)prepared, TestContext.Current.CancellationToken);
+
+        // Skipped network validation always ends in VLD6001; the planned manifest is what matters.
+        Assert.Equal(
+            ["VLD6001"],
+            result.Plan.Validation.Findings
+                .Where(static finding => finding.Severity == ValidationSeverity.Error)
+                .Select(static finding => finding.Code));
+        string installerManifest = System.Text.Encoding.UTF8.GetString(
+            result.Plan.AfterDocuments
+                .Single(static document => document.RepositoryPath.EndsWith(".installer.yaml", StringComparison.Ordinal))
+                .Content.AsSpan());
+        Assert.Contains(newCode, installerManifest, StringComparison.Ordinal);
+        Assert.DoesNotContain(oldCode, installerManifest, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -421,7 +483,7 @@ public sealed class ProductionMutationWorkflowTests
         }
     }
 
-    private static void WritePackage(string root)
+    private static void WritePackage(string root, Installer? installer = null)
     {
         var identifier = new PackageIdentifier("Example.App");
         var version = new PackageVersion("1.0.0");
@@ -440,7 +502,7 @@ public sealed class ProductionMutationWorkflowTests
                 PackageVersion = version,
                 Installers =
                 [
-                    new Installer
+                    installer ?? new Installer
                     {
                         Architecture = Architecture.X64,
                         InstallerType = InstallerType.Exe,

@@ -86,6 +86,13 @@ public sealed record ArtifactSnapshot
     public PayloadDependencyAnalysis? DependencyAnalysis { get; init; }
 
     public IReadOnlyDictionary<string, string>? Properties { get; init; }
+
+    public InstallerEvidence ToInstallerEvidence() => new()
+    {
+        InstallerUrl = Asset.DownloadUri.AbsoluteUri,
+        Analysis = Analysis,
+        Properties = Properties,
+    };
 }
 
 public interface IWorkflowArtifactProcessor
