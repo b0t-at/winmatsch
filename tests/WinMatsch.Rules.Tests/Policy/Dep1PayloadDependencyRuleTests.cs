@@ -24,9 +24,10 @@ public class Dep1PayloadDependencyRuleTests
         Architecture? architecture = Architecture.X64,
         int? runtimeMajor = null,
         string[]? signals = null,
-        DotNetRuntimeFamily? runtimeFamily = null) => new()
+        DotNetRuntimeFamily? runtimeFamily = null,
+        string path = "app.exe") => new()
         {
-            PayloadPath = "app.exe",
+            PayloadPath = path,
             Kind = kind,
             Status = status,
             Architecture = architecture,
@@ -272,4 +273,163 @@ public class Dep1PayloadDependencyRuleTests
         Assert.Null(manifests.Installer.Installers![0].Dependencies);
         Assert.Empty(context.Changes);
     }
+
+    [Fact]
+    public void Zip_evidence_of_other_framework_builds_adds_nothing()
+    {
+        // Motivating regression: ReportGenerator 5.6.5 starts net47/ReportGenerator.exe (#104).
+        PackageManifests manifests = CreateZipManifests("net47/ReportGenerator.exe");
+        Dep1PayloadDependencyRule rule = CreateRule(
+            DotNet("net10.0/ReportGenerator.exe", 10),
+            DotNet("net8.0/ReportGenerator.exe", 8),
+            Evidence(DependencyEvidenceKind.VisualCppRuntime, DependencyEvidenceStatus.Detected,
+                path: "net8.0/native.dll"),
+            Evidence(DependencyEvidenceKind.DotNetRuntime, DependencyEvidenceStatus.Ambiguous,
+                path: "net8.0/library.dll"));
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        rule.Apply(context);
+
+        Assert.Null(manifests.Installer.Installers![0].Dependencies);
+        Assert.Null(manifests.Installer.Dependencies);
+        RuleFinding finding = Assert.Single(context.Findings);
+        Assert.Equal(RuleSeverity.Info, finding.Severity);
+        Assert.Contains("Ignored 3 Detected", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("app/Tool.exe", "app/Tool.exe")]
+    [InlineData("app/Tool.exe", "app/Tool.dll")]
+    [InlineData("app\\Tool.exe", "app/Tool.exe")]
+    [InlineData("./APP/tool.EXE", "app/Tool.dll")]
+    [InlineData("My.Tool.exe", "My.Tool.dll")]
+    public void Zip_dotnet_evidence_of_the_started_program_is_applied(string nestedPath, string payloadPath)
+    {
+        PackageManifests manifests = CreateZipManifests(nestedPath);
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet(payloadPath, 8)).Apply(context);
+
+        AssertDependencies(manifests, "Microsoft.DotNet.Runtime.8");
+    }
+
+    [Theory]
+    [InlineData("app/Other.exe")]
+    [InlineData("app/Tool.Tests.dll")]
+    [InlineData("Tool.exe")]
+    [InlineData("app/sub/Tool.exe")]
+    public void Zip_dotnet_evidence_of_another_program_is_ignored(string payloadPath)
+    {
+        PackageManifests manifests = CreateZipManifests("app/Tool.exe");
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet(payloadPath, 8)).Apply(context);
+
+        Assert.Null(manifests.Installer.Installers![0].Dependencies);
+    }
+
+    [Theory]
+    [InlineData("app/Tool.exe", true)]
+    [InlineData("app/Native.dll", true)]
+    [InlineData("app/runtimes/win-x64/native/sqlite.dll", true)]
+    [InlineData("app/Other.exe", false)]
+    [InlineData("application/Native.dll", false)]
+    [InlineData("Native.dll", false)]
+    public void Zip_vcredist_evidence_counts_for_the_program_and_dlls_at_or_below_it(string payloadPath, bool applies)
+    {
+        PackageManifests manifests = CreateZipManifests("app/Tool.exe");
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(Evidence(
+            DependencyEvidenceKind.VisualCppRuntime,
+            DependencyEvidenceStatus.Detected,
+            path: payloadPath)).Apply(context);
+
+        Assert.Equal(applies, manifests.Installer.Installers![0].Dependencies is not null);
+    }
+
+    [Fact]
+    public void Zip_uses_installer_level_nested_files_over_the_manifest_root()
+    {
+        PackageManifests manifests = CreateZipManifests("net47/Tool.exe");
+        manifests.Installer.NestedInstallerFiles = manifests.Installer.Installers![0].NestedInstallerFiles;
+        manifests.Installer.Installers[0].NestedInstallerFiles =
+            [new NestedInstallerFile { RelativeFilePath = "net8.0/Tool.exe" }];
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet("net47/Tool.exe", 9), DotNet("net8.0/Tool.exe", 8)).Apply(context);
+
+        AssertDependencies(manifests, "Microsoft.DotNet.Runtime.8");
+    }
+
+    [Fact]
+    public void Zip_uses_nested_files_and_type_of_the_manifest_root()
+    {
+        PackageManifests manifests = CreateZipManifests("net47/Tool.exe");
+        Installer installer = manifests.Installer.Installers![0];
+        manifests.Installer.InstallerType = InstallerType.Zip;
+        manifests.Installer.NestedInstallerFiles = installer.NestedInstallerFiles;
+        installer.InstallerType = null;
+        installer.NestedInstallerFiles = null;
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet("net8.0/Tool.exe", 8)).Apply(context);
+
+        Assert.Null(installer.Dependencies);
+    }
+
+    [Fact]
+    public void Zip_without_nested_files_uses_all_evidence()
+    {
+        PackageManifests manifests = CreateZipManifests();
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet("net8.0/Tool.exe", 8)).Apply(context);
+
+        AssertDependencies(manifests, "Microsoft.DotNet.Runtime.8");
+    }
+
+    [Fact]
+    public void Zip_carried_dependency_is_neither_removed_nor_rewritten_by_other_programs()
+    {
+        PackageManifests manifests = CreateZipManifests("app/Tool.exe");
+        manifests.Installer.Dependencies = new Dependencies
+        {
+            PackageDependencies =
+            [
+                new PackageDependency { PackageIdentifier = new PackageIdentifier("Microsoft.DotNet.Runtime.8") },
+            ],
+        };
+        ManifestContext context = TestManifests.CreateContext(manifests);
+
+        CreateRule(DotNet("other/Tool.exe", 10)).Apply(context);
+
+        Assert.Null(manifests.Installer.Installers![0].Dependencies);
+        Assert.Equal(
+            "Microsoft.DotNet.Runtime.8",
+            Assert.Single(manifests.Installer.Dependencies.PackageDependencies!).PackageIdentifier?.Value);
+    }
+
+    private static DependencyEvidence DotNet(string path, int major)
+        => Evidence(
+            DependencyEvidenceKind.DotNetRuntime,
+            DependencyEvidenceStatus.Detected,
+            runtimeMajor: major,
+            path: path);
+
+    private static PackageManifests CreateZipManifests(params string[] nestedPaths)
+    {
+        Installer installer = TestManifests.CreateInstaller(Architecture.X64, InstallerType.Zip, Url);
+        installer.NestedInstallerType = InstallerType.Portable;
+        installer.NestedInstallerFiles = nestedPaths.Length == 0
+            ? null
+            : [.. nestedPaths.Select(static path => new NestedInstallerFile { RelativeFilePath = path })];
+        return TestManifests.Create(installer);
+    }
+
+    private static void AssertDependencies(PackageManifests manifests, params string[] expected)
+        => Assert.Equal(
+            expected,
+            manifests.Installer.Installers![0].Dependencies!.PackageDependencies!
+                .Select(static dependency => dependency.PackageIdentifier!.Value));
 }

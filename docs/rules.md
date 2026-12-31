@@ -89,7 +89,7 @@ normalization, observing the canonical shape.
 | `META-3` | Normalize GitHub license/copyright URLs to their stable `blob/HEAD` form. |
 | `META-4` | Sanitize release-notes formatting, bound their length, verify the ReleaseNotesUrl refers to the version. |
 | `META-5` | Carry still-valid locale fields forward from the previous version, or require an explicit drop override. On update, `ReleaseDate` is set from release evidence (never copied), also when the previous version had none. |
-| `DEP-1` | Add architecture-matched runtime dependencies discovered from payload analysis evidence, and refresh a stale pin of the same .NET runtime family in place. |
+| `DEP-1` | Add architecture-matched runtime dependencies discovered from payload analysis evidence, and refresh a stale pin of the same .NET runtime family in place. For ZIP packages with `NestedInstallerFiles`, only evidence of the listed programs counts: .NET evidence from the program itself or its same-named `.dll` / `.runtimeconfig.json`, and VC++ evidence from the program itself or DLLs in its folder and below. Detected evidence of other files is reported, not applied. |
 | `DEP-2` | Classify dependency-outage pipeline signatures as infrastructure issues rather than manifest errors. |
 | `PIPE-1` | Assert serializer invariants: LF-only line endings, single trailing newline. |
 | `PIPE-2` | Pin all manifests of a version to a single manifest schema version. |
