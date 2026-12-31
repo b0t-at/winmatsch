@@ -114,7 +114,7 @@ internal static class InnoFixtures
         byte[] setupVersion = new byte[64];
         string versionText = $"Inno Setup Setup Data ({options.Version}){(options.Unicode ? " (u)" : "")}";
         Encoding.ASCII.GetBytes(versionText).CopyTo(setupVersion, 0);
-        byte[] encryptionHeader = options.Version >= new Version(6, 7, 0)
+        byte[] encryptionHeader = options.Version >= new Version(6, 5, 0)
             ? BuildEncryptionHeader(options.EncryptionUse)
             : [];
         byte[] setupHeader = [.. setupVersion, .. encryptionHeader, .. blockHeader, .. framed];
@@ -238,9 +238,13 @@ internal static class InnoFixtures
             AddString(""); // CloseApplicationsFilterExcludes
         }
 
+        if (options.Version >= new Version(6, 5, 0))
+        {
+            AddString("is7z.dll"); // SevenZipLibraryName
+        }
+
         if (options.Version >= new Version(6, 7, 0))
         {
-            AddString(""); // SevenZipLibraryName
             AddString("yes"); // UsePreviousAppDir
             AddString("yes"); // UsePreviousGroup
             AddString("yes"); // UsePreviousSetupType
@@ -259,7 +263,7 @@ internal static class InnoFixtures
         }
 
         AddUInt32((uint)options.Languages.Count);
-        for (int i = 0; i < (options.Version >= new Version(6, 7, 0) ? 16 : 15); i++)
+        for (int i = 0; i < (options.Version >= new Version(6, 5, 0) ? 16 : 15); i++)
         {
             AddUInt32(0);
         }
@@ -282,6 +286,19 @@ internal static class InnoFixtures
             bytes.AddRange(new byte[24]); // Wizard colors.
             bytes.AddRange(new byte[2]); // Wizard opacities.
             bytes.Add(0); // WizardLightControlStyling.
+        }
+        else if (options.Version >= new Version(6, 5, 0))
+        {
+            // Nonzero filler makes a misaligned reader fail instead of passing on zeros.
+            int wizardByteCount = options.Version switch
+            {
+                { Minor: 5, Build: < 2 } => 1 + 8 + 1, // Style, size percentages, alpha format.
+                { Minor: 5 } => 1 + 8 + 1 + 8, // Plus image background colors.
+                { Minor: 6, Build: 0 } => 8 + 1 + 1 + 16, // Dark style and dynamic-dark colors.
+                { Minor: 6 } => 8 + 1 + 1 + 16 + 1, // Plus image opacity.
+                _ => throw new NotSupportedException($"No independent fixture layout is defined for setup data {options.Version}."),
+            };
+            bytes.AddRange(Enumerable.Repeat((byte)0x7F, wizardByteCount));
         }
         else
         {
@@ -321,13 +338,13 @@ internal static class InnoFixtures
             AddString(language.Name);
             AddString(language.Name);
             AddString("Segoe UI");
-            if (options.Version < new Version(6, 7, 0))
+            if (options.Version < new Version(6, 6, 0))
             {
                 AddString("Segoe UI");
             }
 
             AddString("Segoe UI");
-            if (options.Version < new Version(6, 7, 0))
+            if (options.Version < new Version(6, 6, 0))
             {
                 AddString("Segoe UI");
             }
@@ -336,7 +353,7 @@ internal static class InnoFixtures
             AddString("");
             AddString("");
             AddString("");
-            if (options.Version >= new Version(6, 7, 0))
+            if (options.Version >= new Version(6, 6, 0))
             {
                 AddUInt16(checked((ushort)language.LanguageId));
             }

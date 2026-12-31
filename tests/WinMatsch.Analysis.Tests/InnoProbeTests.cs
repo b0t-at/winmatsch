@@ -678,12 +678,48 @@ public class InnoProbeTests
         Assert.Equal(Architecture.X64, metadata.EffectiveArchitecture);
     }
 
-    [Fact]
-    public void Fully_encrypted_current_header_degrades_with_a_specific_diagnostic()
+    // Each setup-data version that changed the header layout, next to its neighbors.
+    [Theory]
+    [InlineData("6.4.3", 1u)]
+    [InlineData("6.5.0", 2u)]
+    [InlineData("6.5.2", 2u)]
+    [InlineData("6.6.0", 2u)]
+    [InlineData("6.6.1", 2u)]
+    [InlineData("6.7.0", 2u)]
+    public void Setup_data_layout_boundaries_extract_metadata(string version, uint loaderRevision)
     {
         var options = new InnoFixtures.Options
         {
-            Version = new Version(6, 7, 0),
+            Version = Version.Parse(version),
+            LoaderRevision = loaderRevision,
+            CompressHeader = true,
+            ArchitecturesAllowed = "arm64",
+            ArchitecturesInstallIn64BitMode = "arm64",
+            PrivilegesRequired = InnoPrivilegeLevel.Lowest,
+            Languages = [new("english", 1033), new("german", 1031)],
+        };
+
+        InnoSetupMetadata metadata = Assert.IsType<InnoSetupMetadata>(Inspect(InnoFixtures.BuildInstaller(options)));
+
+        Assert.Equal(options.Version, metadata.SetupDataVersion);
+        Assert.Equal("Contoso Commander", metadata.AppName);
+        Assert.Equal(Architecture.Arm64, metadata.EffectiveArchitecture);
+        Assert.Equal(Scope.User, metadata.Scope);
+        Assert.Collection(
+            metadata.Languages,
+            static language => Assert.Equal(("english", 1033u), (language.Name, language.LanguageId)),
+            static language => Assert.Equal(("german", 1031u), (language.Name, language.LanguageId)));
+    }
+
+    [Theory]
+    [InlineData("6.5.0")]
+    [InlineData("6.6.1")]
+    [InlineData("6.7.0")]
+    public void Fully_encrypted_header_degrades_with_a_specific_diagnostic(string version)
+    {
+        var options = new InnoFixtures.Options
+        {
+            Version = Version.Parse(version),
             LoaderRevision = 2,
             EncryptionUse = 2,
         };
@@ -696,12 +732,15 @@ public class InnoProbeTests
         Assert.True(diagnostic.RequiresManualAnalysis);
     }
 
-    [Fact]
-    public void File_only_encryption_preserves_header_metadata_and_marks_payload_evidence_unavailable()
+    [Theory]
+    [InlineData("6.5.0")]
+    [InlineData("6.6.1")]
+    [InlineData("7.0.0.3")]
+    public void File_only_encryption_preserves_header_metadata_and_marks_payload_evidence_unavailable(string version)
     {
         var options = new InnoFixtures.Options
         {
-            Version = new Version(7, 0, 0, 3),
+            Version = Version.Parse(version),
             LoaderRevision = 2,
             EncryptionUse = 1,
             PayloadMachines = [Machine.Amd64],
