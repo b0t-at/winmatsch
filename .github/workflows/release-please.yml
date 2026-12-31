@@ -1,0 +1,55 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag whose draft release should be built again; leave empty to refresh the release pull request
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Locks are set per job: a long release build must not block the release pull
+# request, and a push must not replace a waiting retry.
+
+jobs:
+  release-please:
+    name: Update release pull request
+    if: inputs.tag == ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write # Push the release branch, create the tag and the draft release.
+      issues: write # Create and set the autorelease labels.
+      pull-requests: write # Open and update the release pull request.
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Run Release Please
+        id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+
+  # Tags created with GITHUB_TOKEN do not start other workflows, so the release
+  # workflow is called directly.
+  release:
+    name: Release
+    needs: release-please
+    # Run for a retry (first job skipped), and also when the draft release was
+    # created but a later step of Release Please failed.
+    if: ${{ !cancelled() && (inputs.tag != '' || needs.release-please.outputs.release_created == 'true') }}
+    concurrency:
+      group: release-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    permissions:
+      actions: write # Start the download site workflow.
+      contents: write # Upload assets to the draft release and publish it.
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ inputs.tag || needs.release-please.outputs.tag_name }}

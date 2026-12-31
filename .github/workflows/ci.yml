@@ -127,6 +127,9 @@ jobs:
           advanced-security: false
           annotations: true
 
+      - name: Verify third-party notice versions
+        run: python3 scripts/update-third-party-notices.py --check
+
       - name: Test release management scripts
         run: python3 -m unittest discover -s tests/scripts -p "test_*.py" -v
 

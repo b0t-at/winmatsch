@@ -1,18 +1,14 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
-adheres to [Semantic Versioning](https://semver.org/) (currently pre-1.0:
-minor versions may contain breaking changes).
+All notable changes to this project are documented here. The project adheres to
+[Semantic Versioning](https://semver.org/) (currently pre-1.0: minor versions
+may contain breaking changes).
 
-## [Unreleased]
-
-### Fixed
-
-- `WM0006` no longer adds braces to a GUID `ProductCode` of installers that are
-  not MSI, WiX or Burn. electron-builder registers its uninstall key without
-  braces, so an update whose installer could not be analyzed shipped a code
-  that does not exist on the user's machine.
+[Release Please](https://github.com/googleapis/release-please) writes the
+entries for versions after 0.9.3 from the commit titles on `main`. Do not add
+entries by hand; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests). Entries
+up to 0.9.3 were written by hand in the
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [0.9.3] - 2026-12-22
 
@@ -608,7 +604,6 @@ Initial development toward a first release. Implemented so far:
   human-correction reviews, the durable local-to-remote submission journals,
   and the override-pack field selectors and scope-layout semantics.
 
-[Unreleased]: https://github.com/b0t-at/winmatsch/compare/v0.9.3...main
 [0.9.3]: https://github.com/b0t-at/winmatsch/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/b0t-at/winmatsch/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/b0t-at/winmatsch/compare/v0.9.0...v0.9.1

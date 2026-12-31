@@ -71,8 +71,9 @@ trimming decision as much as a technical one.
   `THIRD-PARTY-NOTICES.txt` (verified license, source, and — for MPL-2.0
   components — the pinned source commit). Version numbers in the notice are
   mechanical: refresh them with
-  `python3 scripts/update-third-party-notices.py` (the release workflow
-  enforces freshness with `--check`, so dependency bumps stay green in CI).
+  `python3 scripts/update-third-party-notices.py`. CI fails when they are
+  stale, so run the script on dependency update PRs too, including those from
+  Dependabot.
   `LicenseNoticeTests` fails when a shipped package has no attribution entry
   or when a pin is neither noticed nor declared test-only.
 
@@ -100,6 +101,26 @@ package changes, a trimmed publish for all six release RIDs (see
 - Keep PRs focused; explain *why*, not just *what*.
 - CI runs build + full tests on Windows, Linux, and macOS plus a format
   check; all must be green.
+- The PR title must follow
+  [Conventional Commits](https://www.conventionalcommits.org/), e.g.
+  `fix: read the NSIS product code` or `feat(cli): add --json`. CI checks it.
+  PRs are squash-merged, and the title becomes the commit title on `main` and
+  the changelog entry. Write it for users.
+- The type decides if and how the change is released (while the project is
+  0.x):
+
+  | Type | Release |
+  | --- | --- |
+  | `feat` | minor version |
+  | `fix`, `perf`, `revert` | patch version |
+  | any type with `!`, e.g. `feat!: ...` | minor version, listed as breaking |
+  | `docs`, `style`, `refactor`, `test`, `build`, `ci`, `chore` | none |
+
+- Dependency updates use `chore(deps):` and do not start a release. If an
+  update fixes a vulnerability in a shipped package, change the PR title to
+  `fix(deps): ...` so that it is released. Dependabot does not do this itself.
+- Do not edit the version or `CHANGELOG.md` by hand. The release PR updates
+  them; see [docs/release.md](docs/release.md).
 - By contributing you agree that your contribution is licensed under the
   [MIT License](LICENSE).
 
