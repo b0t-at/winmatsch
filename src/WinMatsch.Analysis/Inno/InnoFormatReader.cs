@@ -104,7 +104,7 @@ internal static partial class InnoFormatReader
         byte[] versionBytes = new byte[64];
         stream.ReadExactly(versionBytes);
         (Version version, bool unicode) = ParseVersion(versionBytes);
-        if (version >= new Version(6, 7, 0))
+        if (version >= new Version(6, 5, 0))
         {
             byte encryptionUse = ReadEncryptionHeader(stream);
             offsets = offsets with { PayloadEncrypted = encryptionUse != 0 };
@@ -515,9 +515,13 @@ internal static partial class InnoFormatReader
             _ = reader.ReadString(); // CloseApplicationsFilterExcludes
         }
 
-        if (version >= new Version(6, 7, 0))
+        if (version >= new Version(6, 5, 0))
         {
             reader.SkipString(); // SevenZipLibraryName
+        }
+
+        if (version >= new Version(6, 7, 0))
+        {
             reader.SkipString(); // UsePreviousAppDir
             reader.SkipString(); // UsePreviousGroup
             reader.SkipString(); // UsePreviousSetupType
@@ -543,7 +547,7 @@ internal static partial class InnoFormatReader
         }
 
         reader.Skip(4 * 5); // message, permission, type, component and task counts.
-        reader.Skip(version >= new Version(6, 7, 0) ? 4 * 11 : 4 * 10); // directory through uninstall-run counts.
+        reader.Skip(version >= new Version(6, 5, 0) ? 4 * 11 : 4 * 10); // directory through uninstall-run counts; 6.5+ adds ISSigKey.
         if (version >= new Version(7, 0, 0, 3))
         {
             reader.Skip(4); // CompiledCodeVersion.
@@ -565,6 +569,17 @@ internal static partial class InnoFormatReader
             reader.Skip(2); // Wizard image and background opacity.
             reader.Skip(1); // WizardLightControlStyling.
         }
+        else if (version >= new Version(6, 6, 0))
+        {
+            reader.Skip(8); // Wizard resize percentages.
+            reader.Skip(1); // WizardDarkStyle.
+            reader.Skip(1); // WizardImageAlphaFormat.
+            reader.Skip(16); // Light and dynamic-dark wizard image colors.
+            if (version >= new Version(6, 6, 1))
+            {
+                reader.Skip(1); // WizardImageOpacity.
+            }
+        }
         else
         {
             if (version >= new Version(6, 0, 0))
@@ -573,7 +588,15 @@ internal static partial class InnoFormatReader
             }
 
             reader.Skip(1); // WizardImageAlphaFormat.
-            reader.Skip(version >= new Version(6, 4, 0) ? 4 + 44 : 20 + 8);
+            if (version < new Version(6, 5, 0))
+            {
+                // Password test/hash, salt and nonce; 6.5+ stores them in the encryption header.
+                reader.Skip(version >= new Version(6, 4, 0) ? 4 + 44 : 20 + 8);
+            }
+            else if (version >= new Version(6, 5, 2))
+            {
+                reader.Skip(8); // Wizard image background colors.
+            }
         }
 
         reader.Skip(12); // ExtraDiskSpaceRequired and SlicesPerDisk.
@@ -671,13 +694,13 @@ internal static partial class InnoFormatReader
         string? name = reader.ReadString();
         _ = reader.ReadString(); // LanguageName
         reader.SkipString(); // DialogFont
-        if (version < new Version(6, 7, 0))
+        if (version < new Version(6, 6, 0))
         {
             reader.SkipString(); // TitleFont
         }
 
         reader.SkipString(); // WelcomeFont
-        if (version < new Version(6, 7, 0))
+        if (version < new Version(6, 6, 0))
         {
             reader.SkipString(); // CopyrightFont
         }
@@ -686,14 +709,14 @@ internal static partial class InnoFormatReader
         reader.SkipString(); // LicenseText
         reader.SkipString(); // InfoBefore
         reader.SkipString(); // InfoAfter
-        uint languageId = version >= new Version(6, 7, 0) ? reader.ReadUInt16() : reader.ReadUInt32();
+        uint languageId = version >= new Version(6, 6, 0) ? reader.ReadUInt16() : reader.ReadUInt32();
         uint codePage = unicode ? 1200u : reader.ReadUInt32();
         if (codePage == 0)
         {
             codePage = 1252;
         }
 
-        reader.Skip(16); // Font sizes and, in 6.7+, dialog base-scale dimensions.
+        reader.Skip(16); // Font sizes and, in 6.6+, dialog base-scale dimensions.
         reader.Skip(1); // RightToLeft.
         LanguageTag? locale = languageId <= ushort.MaxValue ? Lcid.ToLanguageTag((ushort)languageId) : null;
         return new InnoLanguage(NullIfEmpty(name), languageId, codePage, locale);
@@ -745,7 +768,11 @@ internal static partial class InnoFormatReader
         Add(1); // AllowCancelDuringInstall
         Add(1); // WizardImageStretch
         Add(2); // AppendDefaultDirName/GroupName
-        Add(1); // EncryptionUsed
+        if (version < new Version(6, 5, 0))
+        {
+            Add(1); // EncryptionUsed; 6.5+ stores it in the encryption header.
+        }
+
         if (version < new Version(5, 6, 1))
         {
             Add(1); // ChangesEnvironment
@@ -764,12 +791,21 @@ internal static partial class InnoFormatReader
         Add(1); // ForceCloseApplications
         if (version >= new Version(6, 0, 0))
         {
-            Add(3); // AppNameHasConsts, UsePreviousPrivileges, WizardResizable
+            Add(2); // AppNameHasConsts, UsePreviousPrivileges
+            if (version < new Version(6, 6, 0))
+            {
+                Add(1); // WizardResizable
+            }
         }
 
         if (version >= new Version(6, 3, 0))
         {
             Add(1); // UninstallLogging
+        }
+
+        if (version >= new Version(6, 6, 0))
+        {
+            Add(4); // WizardModern, BorderStyled, KeepAspectRatio, LightButtonsUnstyled
         }
 
         int bytes = (count + 7) / 8;
