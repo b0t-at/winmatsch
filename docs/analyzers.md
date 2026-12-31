@@ -24,7 +24,7 @@ installer formats because those installers may embed archives as payloads.
 | Inno Setup (`.exe`) | `InnoSetup` | Inno 5.5.7–7.0.0.3 structures (through Inno Setup 7.0.2), including loader revisions 1/2, architecture expressions/lists, privileges, languages, encryption mode and PE payload evidence, plus PE version info. |
 | Advanced Installer (`.exe`) | `AdvancedInstaller` | 7-Zip SFX-wrapped Advanced Installer payload metadata. |
 | Java executable archive (`.exe`) | `PortableExe` | Detects PE/JAR polyglots and reports neutral when bundled native libraries cover multiple architectures. |
-| 7-Zip SFX (`.exe`) | `GenericInstallerExe` | Bounded embedded PE inspection with installed-application architecture voting; excludes setup/uninstall helper executables. Uses the shared 10,000-entry/1 GB archive ceilings and emits `SFX002` with partial evidence when a ceiling is reached. |
+| 7-Zip SFX (`.exe`) | `GenericInstallerExe` | Bounded embedded PE inspection with installed-application architecture voting; excludes setup/uninstall helper executables. Uses the shared 10,000-entry and expanded-archive byte ceilings and emits `SFX002` with partial evidence when a ceiling is reached. |
 | Squirrel / Clowd.Squirrel (`.exe`) | `Squirrel` | Squirrel package metadata. |
 | Generic installer (`.exe`) | `GenericInstallerExe` | PE version info (product name, company, product version, file version, copyright, original filename, description), architecture, elevation requirement. Chosen when installer keywords (`installer`, `setup`, 7z SFX markers) match but no specific format probe does. A name whose last word is `CLI` (`AppInstallerCLI.exe`, `TizenAppInstallerCli.exe`) names a command-line tool and stays portable. |
 | Portable executable (`.exe`) | `PortableExe` | Same PE metadata; classified as portable when no installer signals are present. |
@@ -60,8 +60,9 @@ Untrusted binaries are parsed with hard bounds (all enforced centrally):
 | Max archive entries | 10,000 |
 | Max dependency-analyzer archive entries | 8,192 |
 | Max archive path depth / length | 64 segments / 2,048 chars |
-| Max bytes per archive entry | 256 MB (override: `WINMATSCH_MAX_ENTRY_BYTES`) |
-| Max total expanded archive bytes | 1 GB (override: `WINMATSCH_MAX_EXPANDED_ARCHIVE_BYTES`) |
+| Max bytes per archive entry (analysis and validation) | 512 MB (override: `WINMATSCH_MAX_ENTRY_BYTES`) |
+| Max total expanded archive bytes (analysis and validation) | 2,147,483,591 bytes, just under 2 GB (override: `WINMATSCH_MAX_EXPANDED_ARCHIVE_BYTES`) |
+| Max buffered cabinet folder bytes | 1 GB (override: `WINMATSCH_MAX_EXPANDED_ARCHIVE_BYTES`) |
 | Max nested archive depth | 4 |
 | Max PE sections | 96 |
 | Max PE resource bytes | 16 MB |

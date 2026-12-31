@@ -13,8 +13,6 @@ internal static class ManifestSemanticValidator
 {
     private const int MaxArchiveEntries = 10_000;
     private const int MaxArchivePathLength = 2_048;
-    private const long MaxArchiveEntryBytes = 256L * 1024 * 1024;
-    private const long MaxExpandedArchiveBytes = 1024L * 1024 * 1024;
     private const long MaxCentralDirectoryBytes = 64L * 1024 * 1024;
     private const uint EndOfCentralDirectorySignature = 0x06054B50;
     private const uint Zip64EndOfCentralDirectorySignature = 0x06064B50;
@@ -27,6 +25,7 @@ internal static class ManifestSemanticValidator
     public static SemanticValidationResult Validate(
         ParsedPackage package,
         PreflightRequest request,
+        ArchiveSizeLimits archiveLimits,
         List<ValidationFinding> findings)
     {
         PackageManifests manifests = package.Manifests;
@@ -44,6 +43,7 @@ internal static class ManifestSemanticValidator
         ValidateNestedArchiveContents(
             manifests.Installer,
             request.InstallerArtifacts,
+            archiveLimits,
             findings);
         ValidateArpOverlap(manifests, request.ExistingVersions, findings);
         ValidateVersionIdentity(identifier, version, expectedDirectory, request.ExistingVersions, findings);
@@ -530,6 +530,7 @@ internal static class ManifestSemanticValidator
     private static void ValidateNestedArchiveContents(
         InstallerManifest manifest,
         IReadOnlyList<InstallerArtifact> artifacts,
+        ArchiveSizeLimits archiveLimits,
         List<ValidationFinding> findings)
     {
         if (manifest.Installers is not { Count: > 0 } installers)
@@ -561,6 +562,7 @@ internal static class ManifestSemanticValidator
                 entries = ReadArchiveEntries(
                     artifact.Download,
                     installerIndex,
+                    archiveLimits,
                     findings);
                 if (entries is null)
                 {
@@ -593,6 +595,7 @@ internal static class ManifestSemanticValidator
     private static HashSet<string>? ReadArchiveEntries(
         DownloadResult download,
         int installerIndex,
+        ArchiveSizeLimits archiveLimits,
         List<ValidationFinding> findings)
     {
         try
@@ -636,18 +639,18 @@ internal static class ManifestSemanticValidator
                         $"Archive entry path exceeds {MaxArchivePathLength} characters.");
                 }
 
-                if (entry.Length < 0 || entry.Length > MaxArchiveEntryBytes)
+                if (entry.Length < 0 || entry.Length > archiveLimits.MaxEntryBytes)
                 {
                     throw new InvalidDataException(
                         $"Archive entry '{entry.FullName}' declares {entry.Length} bytes; "
-                        + $"the per-entry limit is {MaxArchiveEntryBytes}.");
+                        + $"the per-entry limit is {archiveLimits.MaxEntryBytes}.");
                 }
 
                 expandedBytes = checked(expandedBytes + entry.Length);
-                if (expandedBytes > MaxExpandedArchiveBytes)
+                if (expandedBytes > archiveLimits.MaxExpandedArchiveBytes)
                 {
                     throw new InvalidDataException(
-                        $"Archive expands beyond the {MaxExpandedArchiveBytes}-byte validation limit.");
+                        $"Archive expands beyond the {archiveLimits.MaxExpandedArchiveBytes}-byte validation limit.");
                 }
 
                 string normalizedPath = NormalizeArchivePath(entry.FullName);

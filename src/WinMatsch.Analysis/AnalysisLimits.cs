@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.IO.Compression;
 using System.Threading;
+using WinMatsch.Core;
 
 namespace WinMatsch.Analysis;
 
@@ -9,12 +9,11 @@ namespace WinMatsch.Analysis;
 /// stream, and NSIS header byte ceilings can be raised per environment via
 /// <c>WINMATSCH_MAX_ENTRY_BYTES</c>, <c>WINMATSCH_MAX_EXPANDED_ARCHIVE_BYTES</c>,
 /// <c>WINMATSCH_MAX_MSI_STREAM_BYTES</c>, and <c>WINMATSCH_MAX_NSIS_HEADER_BYTES</c> for
-/// packages whose payloads legitimately exceed the defaults.
+/// packages whose payloads legitimately exceed the defaults. The entry and expanded-archive
+/// ceilings come from <see cref="ArchiveSizeLimits"/>, which validation uses as well.
 /// </summary>
 internal static class AnalysisLimits
 {
-    public const string MaxEntryBytesVariable = "WINMATSCH_MAX_ENTRY_BYTES";
-    public const string MaxExpandedArchiveBytesVariable = "WINMATSCH_MAX_EXPANDED_ARCHIVE_BYTES";
     public const string MaxMsiStreamBytesVariable = "WINMATSCH_MAX_MSI_STREAM_BYTES";
     public const string MaxNsisHeaderBytesVariable = "WINMATSCH_MAX_NSIS_HEADER_BYTES";
 
@@ -22,8 +21,7 @@ internal static class AnalysisLimits
     public const int MaxDependencyArchiveEntries = 8_192;
     public const int MaxArchivePathDepth = 64;
     public const int MaxArchivePathLength = 2_048;
-    public const long DefaultMaxEntryBytes = 256L * 1024 * 1024;
-    public const long DefaultMaxExpandedArchiveBytes = 1024L * 1024 * 1024;
+    public const long DefaultMaxCabinetFolderBytes = 1024L * 1024 * 1024;
     public const long MaxDependencyCentralDirectoryBytes = 64L * 1024 * 1024;
     public const int MaxNestedArchives = 4;
     public const int MaxPeSections = 96;
@@ -31,29 +29,25 @@ internal static class AnalysisLimits
     public const long DefaultMaxMsiStreamBytes = 256L * 1024 * 1024;
     public const long DefaultMaxNsisHeaderBytes = 256L * 1024 * 1024;
 
-    public static long MaxEntryBytes { get; } =
-        ReadConfiguredLimit(MaxEntryBytesVariable, DefaultMaxEntryBytes);
+    public static long MaxEntryBytes => ArchiveSizeLimits.Current.MaxEntryBytes;
 
-    public static long MaxExpandedArchiveBytes { get; } =
-        ReadConfiguredLimit(MaxExpandedArchiveBytesVariable, DefaultMaxExpandedArchiveBytes);
+    public static long MaxExpandedArchiveBytes => ArchiveSizeLimits.Current.MaxExpandedArchiveBytes;
+
+    /// <summary>
+    /// Ceiling for a cabinet folder. Unlike the expanded-archive total, which is only counted,
+    /// this extent is buffered in memory, so its default stays lower.
+    /// </summary>
+    public static long MaxCabinetFolderBytes { get; } = ArchiveSizeLimits.ReadConfiguredLimit(
+        ArchiveSizeLimits.MaxExpandedArchiveBytesVariable,
+        DefaultMaxCabinetFolderBytes);
 
     public static long MaxMsiStreamBytes { get; } =
-        ReadConfiguredLimit(MaxMsiStreamBytesVariable, DefaultMaxMsiStreamBytes);
+        ArchiveSizeLimits.ReadConfiguredLimit(MaxMsiStreamBytesVariable, DefaultMaxMsiStreamBytes);
 
     public static long MaxNsisHeaderBytes { get; } =
-        ReadConfiguredLimit(MaxNsisHeaderBytesVariable, DefaultMaxNsisHeaderBytes);
+        ArchiveSizeLimits.ReadConfiguredLimit(MaxNsisHeaderBytesVariable, DefaultMaxNsisHeaderBytes);
 
     private static readonly AsyncLocal<int> _archiveDepth = new();
-
-    internal static long ReadConfiguredLimit(string variable, long defaultValue)
-    {
-        string? raw = Environment.GetEnvironmentVariable(variable);
-        return long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed)
-            && parsed > 0
-            && parsed <= int.MaxValue
-            ? parsed
-            : defaultValue;
-    }
 
     public static IDisposable EnterArchive(string description)
     {
@@ -192,6 +186,15 @@ internal static class AnalysisLimits
                     $"{description} exceeds the analysis allocation limit of {Math.Min(maximum, int.MaxValue)} bytes.");
             }
 
+            // Grow with the bytes actually received, never past the declared size, so a
+            // false declaration allocates little and a true one ends in an exact buffer.
+            if (output.Length + read > output.Capacity)
+            {
+                output.Capacity = (int)Math.Min(
+                    Math.Max(output.Capacity * 2L, output.Length + read),
+                    Math.Min(declaredSize, maximum));
+            }
+
             output.Write(buffer, 0, read);
         }
 
@@ -200,7 +203,7 @@ internal static class AnalysisLimits
             throw new InvalidDataException($"{description} expands beyond its declared size.");
         }
 
-        return output.ToArray();
+        return output.Capacity == output.Length ? output.GetBuffer() : output.ToArray();
     }
 
     public static void ValidateAllocation(long size, string description, long maximum)

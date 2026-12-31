@@ -1,4 +1,5 @@
 using System.Net;
+using WinMatsch.Core;
 using WinMatsch.Downloads;
 
 namespace WinMatsch.Validation;
@@ -10,10 +11,17 @@ namespace WinMatsch.Validation;
 public sealed class PreflightGate
 {
     private readonly IPreflightNetwork? _network;
+    private readonly ArchiveSizeLimits _archiveLimits;
 
     public PreflightGate(IPreflightNetwork? network = null)
+        : this(network, ArchiveSizeLimits.Current)
+    {
+    }
+
+    internal PreflightGate(IPreflightNetwork? network, ArchiveSizeLimits archiveLimits)
     {
         _network = network;
+        _archiveLimits = archiveLimits;
     }
 
     /// <summary>Runs the complete preflight without invoking a submission boundary.</summary>
@@ -32,7 +40,7 @@ public sealed class PreflightGate
         ParsedPackage? package = ManifestPackageParser.Parse(request.Documents, findings);
         SemanticValidationResult semantic = package is null
             ? new SemanticValidationResult([], [])
-            : ManifestSemanticValidator.Validate(package, request, findings);
+            : ManifestSemanticValidator.Validate(package, request, _archiveLimits, findings);
 
         await ValidateUrlsAsync(semantic.Urls, request.Options.NetworkMode, findings, cancellationToken)
             .ConfigureAwait(false);
