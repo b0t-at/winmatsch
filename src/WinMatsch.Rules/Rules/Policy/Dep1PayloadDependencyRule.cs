@@ -12,6 +12,8 @@ namespace WinMatsch.Rules.Policy;
 /// follows the shared framework the payload requests (desktop, ASP.NET Core, or base). When the
 /// previous version pinned a different major of the same family, Detected evidence refreshes it
 /// and records the rewrite; a pin from another family is reported for review instead.
+/// For ZIP packages only evidence that belongs to a program in <c>NestedInstallerFiles</c>
+/// counts, so other programs or framework builds in the same archive have no influence.
 /// </summary>
 public sealed class Dep1PayloadDependencyRule : IRule
 {
@@ -70,8 +72,20 @@ public sealed class Dep1PayloadDependencyRule : IRule
         int index,
         PayloadDependencyAnalysis analysis)
     {
+        List<string> programs = GetStartedPrograms(manifest, installer);
+        var ignored = new List<DependencyEvidence>();
         foreach (DependencyEvidence evidence in analysis.Evidence)
         {
+            if (programs.Count > 0 && !programs.Any(program => BelongsToProgram(evidence, program)))
+            {
+                if (evidence.Status == DependencyEvidenceStatus.Detected)
+                {
+                    ignored.Add(evidence);
+                }
+
+                continue;
+            }
+
             switch (evidence.Status)
             {
                 case DependencyEvidenceStatus.Detected:
@@ -88,7 +102,60 @@ public sealed class Dep1PayloadDependencyRule : IRule
                     break;
             }
         }
+
+        if (ignored.Count > 0)
+        {
+            context.AddFinding(this, RuleSeverity.Info,
+                $"Ignored {ignored.Count} Detected runtime evidence item(s) that do not belong to a program in NestedInstallerFiles (first: {Describe(ignored[0])} from '{ignored[0].PayloadPath}'); add a dependency via a package override if the program needs it.",
+                $"Installers[{index}]");
+        }
     }
+
+    /// <summary>
+    /// Normalized archive paths of the files a ZIP package starts. Empty means that the evidence
+    /// cannot be narrowed down and all of it applies.
+    /// </summary>
+    private static List<string> GetStartedPrograms(InstallerManifest manifest, Installer installer)
+    {
+        if (EffectiveInstallerValues.GetInstallerType(manifest, installer) != InstallerType.Zip)
+        {
+            return [];
+        }
+
+        return (EffectiveInstallerValues.GetNestedInstallerFiles(manifest, installer) ?? [])
+            .Select(static file => NormalizePath(file.RelativeFilePath ?? string.Empty))
+            .Where(static path => path.Length > 0)
+            .ToList();
+    }
+
+    /// <summary>
+    /// .NET evidence is bound to one program by name: the host (<c>app.exe</c>), its assembly
+    /// (<c>app.dll</c>) and <c>app.runtimeconfig.json</c> share directory and base name. Visual
+    /// C++ evidence is a property of every DLL the program can load, so DLLs in its directory or
+    /// below (<c>runtimes/win-x64/native</c>, plug-in folders) count as well.
+    /// </summary>
+    private static bool BelongsToProgram(DependencyEvidence evidence, string program)
+    {
+        string path = NormalizePath(evidence.PayloadPath);
+        if (string.Equals(path, program, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (evidence.Kind == DependencyEvidenceKind.VisualCppRuntime)
+        {
+            string directory = program[..(program.LastIndexOf('/') + 1)];
+            return path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                && path.StartsWith(directory, StringComparison.OrdinalIgnoreCase);
+        }
+
+        string stem = program[..^Path.GetExtension(program).Length];
+        return string.Equals(path, $"{stem}.dll", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, $"{stem}.runtimeconfig.json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizePath(string path)
+        => string.Join('/', path.Split('/', '\\').Where(static segment => segment is not ("" or ".")));
 
     private void ProcessDetected(
         ManifestContext context,
