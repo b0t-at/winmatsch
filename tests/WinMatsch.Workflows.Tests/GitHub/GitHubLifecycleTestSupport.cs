@@ -768,6 +768,7 @@ internal sealed class FakeGitHubClient : IGitHubRepositoryClient
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
             IReadOnlySet<string> paths,
+            bool pathsMayExistInBase,
             int maximumMatches,
             CancellationToken cancellationToken = default)
     {
