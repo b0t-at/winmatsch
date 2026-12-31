@@ -331,6 +331,194 @@ public sealed class GitHubAuthoritativeEvidenceIntegrationTests
         Assert.Equal(78, restPageRequests);
     }
 
+    [Fact]
+    public async Task Maximum_population_new_version_screens_renames_without_rest_completion()
+    {
+        var upstream = new RenamedPullRequestUpstream(
+            openCount: PullRequestManifestEvidenceLimits.MaximumOpenPullRequests,
+            renamedCount: 120)
+        {
+            RenamedToTarget = 17,
+        };
+        using GitHubRepositoryClient client = upstream.CreateClient();
+        var provider = new GitHubPullRequestManifestEvidenceProvider(client);
+
+        IReadOnlyList<PullRequestInfo> candidates = await provider.GetCandidatesAsync(
+            ScreeningPlan(existingVersion: false),
+            upstream.PullRequests,
+            CancellationToken.None);
+
+        Assert.Equal(17, Assert.Single(candidates).Number);
+        Assert.Empty(upstream.CompletedNumbers);
+    }
+
+    [Fact]
+    public async Task Maximum_population_existing_version_detects_rename_out_of_target()
+    {
+        var upstream = new RenamedPullRequestUpstream(
+            openCount: PullRequestManifestEvidenceLimits.MaximumOpenPullRequests,
+            renamedCount: 120)
+        {
+            RenamedFromTarget = 17,
+        };
+        using GitHubRepositoryClient client = upstream.CreateClient();
+        var provider = new GitHubPullRequestManifestEvidenceProvider(client);
+
+        IReadOnlyList<PullRequestInfo> candidates = await provider.GetCandidatesAsync(
+            ScreeningPlan(existingVersion: true),
+            upstream.PullRequests,
+            CancellationToken.None);
+
+        Assert.Equal(17, Assert.Single(candidates).Number);
+        Assert.Equal(120, upstream.CompletedNumbers.Count);
+    }
+
+    [Fact]
+    public async Task Existing_version_plan_does_not_reuse_renames_cached_without_their_source()
+    {
+        var upstream = new RenamedPullRequestUpstream(openCount: 200, renamedCount: 5)
+        {
+            RenamedFromTarget = 3,
+        };
+        using GitHubRepositoryClient client = upstream.CreateClient();
+        var provider = new GitHubPullRequestManifestEvidenceProvider(client);
+
+        Assert.Empty(await provider.GetCandidatesAsync(
+            ScreeningPlan(existingVersion: false),
+            upstream.PullRequests,
+            CancellationToken.None));
+        Assert.Empty(upstream.CompletedNumbers);
+        IReadOnlyList<PullRequestInfo> candidates = await provider.GetCandidatesAsync(
+            ScreeningPlan(existingVersion: true),
+            upstream.PullRequests,
+            CancellationToken.None);
+
+        Assert.Equal(3, Assert.Single(candidates).Number);
+        Assert.Equal(5, upstream.CompletedNumbers.Count);
+    }
+
+    [Fact]
+    public async Task Existing_version_screening_fails_closed_above_the_rest_completion_bound()
+    {
+        var upstream = new RenamedPullRequestUpstream(openCount: 200, renamedCount: 65);
+        using GitHubRepositoryClient client = upstream.CreateClient();
+        var provider = new GitHubPullRequestManifestEvidenceProvider(client);
+
+        PullRequestEvidenceLimitException exception =
+            await Assert.ThrowsAsync<PullRequestEvidenceLimitException>(
+                () => provider.GetCandidatesAsync(
+                    ScreeningPlan(existingVersion: true),
+                    upstream.PullRequests,
+                    CancellationToken.None));
+
+        Assert.Contains("REST fallback bound of 64", exception.Message, StringComparison.Ordinal);
+        Assert.Empty(upstream.CompletedNumbers);
+    }
+
+    private static GitHubSubmissionPlan ScreeningPlan(bool existingVersion)
+    {
+        GitHubSubmissionRequest request =
+            GitHubLifecycleTestSupport.Request(WorkflowExecutionMode.Plan);
+        if (existingVersion)
+        {
+            WorkflowFileChange added = request.LocalPlan.FileChanges[0];
+            request = request with
+            {
+                LocalPlan = GitHubLifecycleTestSupport.Plan(
+                [
+                    new WorkflowFileChange(
+                        PlannedChangeKind.Update,
+                        added.RepositoryPath,
+                        added.Content.AsSpan(),
+                        ExpectedFileState.Present,
+                        WorkflowFileChange.Hash("old"u8)),
+                ]),
+            };
+        }
+
+        return GitHubLifecycleWorkflow.Plan(request);
+    }
+
+    /// <summary>An upstream whose first pull requests each rename one file.</summary>
+    private sealed class RenamedPullRequestUpstream(int openCount, int renamedCount)
+    {
+        private readonly string _targetPath =
+            GitHubLifecycleTestSupport.Plan().FileChanges[0].RepositoryPath;
+
+        public PullRequestInfo[] PullRequests { get; } =
+        [
+            .. Enumerable.Range(1, openCount).Select(PullRequest),
+        ];
+
+        public long? RenamedToTarget { get; init; }
+
+        public long? RenamedFromTarget { get; init; }
+
+        public HashSet<long> CompletedNumbers { get; } = [];
+
+        public GitHubRepositoryClient CreateClient()
+            => new(
+                new HttpClient(new StubHttpMessageHandler(RespondAsync)),
+                "synthetic-token",
+                new GitHubClientOptions
+                {
+                    ApiBaseUri = new Uri("https://ghe.invalid/api/v3"),
+                    GraphQlUri = new Uri("https://ghe.invalid/api/graphql"),
+                    UserAgent = "winmatsch-rename-screening-tests",
+                    RetryBaseDelay = TimeSpan.Zero,
+                    MaxTransientRetries = 0,
+                });
+
+        private string PathOf(long number)
+            => number == RenamedToTarget ? _targetPath : $"unrelated/{number}.txt";
+
+        private async Task<HttpResponseMessage> RespondAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                using JsonDocument document = JsonDocument.Parse(
+                    await request.Content!.ReadAsStringAsync(cancellationToken));
+                return Json(GraphQlBatchFilesJson(
+                    document.RootElement
+                        .GetProperty("variables")
+                        .GetProperty("ids")
+                        .EnumerateArray()
+                        .Select(id => PullRequests[
+                            int.Parse(
+                                id.GetString()!["PR_".Length..],
+                                System.Globalization.CultureInfo.InvariantCulture) - 1]),
+                    pullRequest => (
+                        PathOf(pullRequest.Number),
+                        pullRequest.Number <= renamedCount ? "RENAMED" : "MODIFIED")));
+            }
+
+            string[] segments = request.RequestUri!.AbsolutePath.Split('/');
+            bool isFiles = segments[^1] == "files";
+            int number = int.Parse(
+                isFiles ? segments[^2] : segments[^1],
+                System.Globalization.CultureInfo.InvariantCulture);
+            if (!isFiles)
+            {
+                return Json(RestPullRequestsJson([PullRequests[number - 1]])[1..^1]);
+            }
+
+            CompletedNumbers.Add(number);
+            string previousPath = number == RenamedFromTarget
+                ? _targetPath
+                : $"unrelated/old/{number}.txt";
+            return Json(
+                $$"""
+                [{
+                  "filename": "{{PathOf(number)}}",
+                  "previous_filename": "{{previousPath}}",
+                  "status": "renamed"
+                }]
+                """);
+        }
+    }
+
     private static async Task<(
         IReadOnlyList<PullRequestInfo> Candidates,
         bool Associated,
@@ -607,8 +795,11 @@ public sealed class GitHubAuthoritativeEvidenceIntegrationTests
         }
         """;
 
-    private static string GraphQlBatchFilesJson(IEnumerable<PullRequestInfo> pullRequests)
+    private static string GraphQlBatchFilesJson(
+        IEnumerable<PullRequestInfo> pullRequests,
+        Func<PullRequestInfo, (string Path, string ChangeType)>? file = null)
     {
+        file ??= static pullRequest => ($"unrelated/{pullRequest.Number}.txt", "MODIFIED");
         string nodes = string.Join(
             ',',
             pullRequests.Select(pullRequest =>
@@ -632,8 +823,8 @@ public sealed class GitHubAuthoritativeEvidenceIntegrationTests
                   "files": {
                     "totalCount": 1,
                     "nodes": [{
-                      "path": "unrelated/{{pullRequest.Number}}.txt",
-                      "changeType": "MODIFIED"
+                      "path": "{{file(pullRequest).Path}}",
+                      "changeType": "{{file(pullRequest).ChangeType}}"
                     }],
                     "pageInfo": { "hasNextPage": false }
                   }

@@ -216,12 +216,14 @@ public sealed class RedactingGitHubRepositoryClient : IGitHubRepositoryClient
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
             IReadOnlySet<string> paths,
+            bool pathsMayExistInBase,
             int maximumMatches,
             CancellationToken cancellationToken = default)
         => _inner.GetPullRequestChangedFilesPathScreeningSnapshotsBatchAsync(
             repository,
             pullRequests,
             paths,
+            pathsMayExistInBase,
             maximumMatches,
             cancellationToken);
 

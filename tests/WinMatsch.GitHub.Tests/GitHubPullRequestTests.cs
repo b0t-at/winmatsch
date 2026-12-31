@@ -491,6 +491,7 @@ public sealed class GitHubPullRequestTests
                     {
                         "manifests/e/Example/App/2.0.0/Example.App.yaml",
                     },
+                    pathsMayExistInBase: false,
                     maximumMatches: 1,
                     cancellationToken: TestContext.Current.CancellationToken);
 
@@ -526,6 +527,7 @@ public sealed class GitHubPullRequestTests
                     {
                         "manifests/e/Example/App/2.0.0/Example.App.yaml",
                     },
+                    pathsMayExistInBase: false,
                     maximumMatches: 1,
                     cancellationToken: TestContext.Current.CancellationToken);
 

@@ -217,11 +217,19 @@ public interface IGitHubRepositoryClient : IDisposable
                 pair.Value));
     }
 
+    /// <summary>
+    /// Reads the changed files of many pull requests to find those that touch one of
+    /// <paramref name="paths"/>. When <paramref name="pathsMayExistInBase"/> is
+    /// <see langword="false"/>, no rename or copy can originate from a target path, so the
+    /// returned renamed and copied files may lack
+    /// <see cref="PullRequestChangedFile.PreviousPath"/>.
+    /// </summary>
     public async Task<IReadOnlyDictionary<long, PullRequestChangedFilesSnapshot>>
         GetPullRequestChangedFilesPathScreeningSnapshotsBatchAsync(
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
             IReadOnlySet<string> paths,
+            bool pathsMayExistInBase,
             int maximumMatches,
             CancellationToken cancellationToken = default)
     {
