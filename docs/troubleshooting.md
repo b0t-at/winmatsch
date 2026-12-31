@@ -75,6 +75,31 @@ output and rerun with `--approve-reviews` to approve only those listed
 reviews. `--yes` does not cover this gate. Use `--override-store` (or
 `overrideStore`) to relocate the learned-pack store.
 
+## Same installer for several architectures
+
+Some projects ship one file for several architectures, and the manifest lists
+the same URL once per architecture. `update` keeps this layout without hints
+when all previous entries share one URL, the release has one installer asset,
+and its content shows exactly the same architectures.
+
+When the file name or the content points to several architectures that differ
+from that layout, winmatsch stops with `ARCH_CONFLICT`. An MSIX bundle that no
+longer contains one of them stops with `MAP_REMOVED` unless
+`--allow-structural-rewrite` is set. To decide yourself, select the file with
+`--urls` or `--release` and add one `--url` hint per architecture:
+
+```bash
+winmatsch update Vendor.App --version 2.0.0 \
+  --urls "https://example.com/app-2.0.0.exe" \
+  --url "https://example.com/app-2.0.0.exe|x64" \
+  --url "https://example.com/app-2.0.0.exe|arm64"
+```
+
+Each hint creates one manifest entry. `URL_OVERRIDE_AMBIGUOUS` means that two
+hints for the same URL have the same architecture and scope, or that one of
+them names no architecture or `neutral` beside another hint for the same
+scope.
+
 ## Interrupted local writes
 
 A crash, power loss, or `kill` during a local write leaves a hidden

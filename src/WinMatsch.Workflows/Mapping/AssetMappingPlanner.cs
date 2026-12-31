@@ -759,6 +759,8 @@ public static class AssetMappingPlanner
             : [.. urlOverrides.Cast<UrlOverride?>()];
         foreach (UrlOverride? urlOverride in overrides)
         {
+            var variantDiagnostics = new List<AssetMappingDiagnostic>();
+            var variantQuestions = new List<AssetMappingQuestion>();
             Candidate[] variants =
             [
                 .. shapes.Select(shape => BuildCandidateVariant(
@@ -767,12 +769,35 @@ public static class AssetMappingPlanner
                     urlOverride,
                     forced,
                     mappings,
-                    diagnostics,
-                    questions)),
+                    variantDiagnostics,
+                    variantQuestions)),
             ];
+            if (urlOverride is null
+                && InheritSharedArchitectureLayout(asset, variants, request) is { } inherited)
+            {
+                // Every architecture of the accepted layout is confirmed, so the conflict that was
+                // recorded while looking for one single architecture does not apply.
+                diagnostics.Add(new(
+                    "ARCH_LAYOUT_INHERITED",
+                    AssetMappingDiagnosticSeverity.Information,
+                    "Analysis confirms every architecture that the previous version listed for this one shared installer URL.",
+                    asset.DownloadUri.AbsoluteUri));
+                foreach (Candidate candidate in inherited)
+                {
+                    yield return candidate;
+                }
+
+                continue;
+            }
+
+            diagnostics.AddRange(variantDiagnostics);
+            questions.AddRange(variantQuestions);
             IEnumerable<Candidate> selected = urlOverride is null
                 ? InheritSingleNeutralLayout(variants, request)
-                : CollapseQualifiedVariants(variants, request.PreviousInstallers);
+                : CollapseQualifiedVariants(
+                    variants,
+                    request.PreviousInstallers,
+                    preferHintedArchitecture: overrides.Length > 1);
             foreach (Candidate candidate in selected)
             {
                 yield return candidate;
@@ -790,18 +815,20 @@ public static class AssetMappingPlanner
         bool hasDuplicateTuple = overrides
             .GroupBy(static item => (item.Architecture, item.Scope))
             .Any(static group => group.Count() > 1);
+
+        // One file can serve several architectures, one manifest entry each. A hint that names no
+        // architecture, or "neutral", overlaps with the others and stays a conflict.
         bool hasConflictingArchitecture = overrides
             .GroupBy(static item => item.Scope)
-            .Any(group => group
-                .Select(static item => item.Architecture)
-                .Distinct()
-                .Count() > 1);
+            .Any(static group => group.Count() > 1
+                && group.Any(static item => item.Architecture is null or Architecture.Neutral));
         return hasDuplicateTuple || hasConflictingArchitecture;
     }
 
     private static IEnumerable<Candidate> CollapseQualifiedVariants(
         IEnumerable<Candidate> variants,
-        ImmutableArray<PreviousInstallerEntry> previousInstallers)
+        ImmutableArray<PreviousInstallerEntry> previousInstallers,
+        bool preferHintedArchitecture)
         => variants
             .GroupBy(
                 static candidate =>
@@ -815,11 +842,92 @@ public static class AssetMappingPlanner
             .Select(group =>
             {
                 Candidate[] ordered = group
-                    .OrderByDescending(candidate => PreviousLayoutMatchScore(candidate, previousInstallers))
+                    .OrderByDescending(candidate => preferHintedArchitecture
+                        && candidate.AnalyzedShape?.Architecture == candidate.Architecture)
+                    .ThenByDescending(candidate => PreviousLayoutMatchScore(candidate, previousInstallers))
                     .ThenBy(static candidate => FormatNullableNestedShape(candidate.AnalyzedShape), StringComparer.Ordinal)
                     .ToArray();
                 return ordered[0];
             });
+
+    /// <summary>
+    /// Keeps a layout that lists one installer URL once per architecture when the release has one
+    /// asset and its content covers exactly the same architectures. Returns <see langword="null"/>
+    /// when the asset resolves without help or when any evidence disagrees, so that an added or
+    /// removed architecture still becomes a question.
+    /// </summary>
+    private static Candidate[]? InheritSharedArchitectureLayout(
+        DiscoveredAsset asset,
+        Candidate[] variants,
+        AssetMappingRequest request)
+    {
+        PreviousInstallerEntry[] previous = [.. request.PreviousInstallers.OrderBy(static entry => entry.Position)];
+        Architecture[] accepted = [.. previous.Select(static entry => entry.Architecture).Distinct().Order()];
+        if (accepted.Length < 2
+            || accepted.Contains(Architecture.Neutral)
+            || previous.Any(entry => !UriEquals(entry.Url, previous[0].Url))
+            || request.Assets
+                .Select(static item => item.DownloadUri.AbsoluteUri)
+                .Distinct(StringComparer.Ordinal)
+                .Count() != 1
+            || variants.All(static candidate => candidate.Architecture is not null)
+            || variants.Any(static candidate =>
+                candidate.HasExplicitArchitecture
+                || candidate.HasExplicitType
+                || candidate.HasExplicitScope))
+        {
+            return null;
+        }
+
+        ArchitectureTokenEvidence token = ArchitectureTokenClassifier.Classify(asset.AssetName);
+        if (!token.Candidates.IsEmpty && !token.Candidates.Order().SequenceEqual(accepted))
+        {
+            return null;
+        }
+
+        // A bundle or archive has one shape per architecture. An installer with an unknown
+        // architecture has one shape, and only its embedded payloads tell what it can install.
+        bool hasUnknownShape = variants.Any(static candidate => candidate.AnalyzedShape?.Architecture is null);
+        if (hasUnknownShape && variants.Length != 1)
+        {
+            return null;
+        }
+
+        IEnumerable<Architecture> analyzed = hasUnknownShape
+            ? (asset.Analysis?.PayloadEvidence ?? [])
+                .Where(static evidence => !evidence.IsOuterStub)
+                .Select(static evidence => evidence.Architecture)
+                .OfType<Architecture>()
+            : variants.Select(static candidate => candidate.AnalyzedShape!.Architecture!.Value);
+        if (!analyzed.Distinct().Order().SequenceEqual(accepted))
+        {
+            return null;
+        }
+
+        var inherited = new List<Candidate>();
+        foreach (PreviousInstallerEntry entry in previous)
+        {
+            Candidate[] matches =
+            [
+                .. variants.Where(candidate =>
+                    (hasUnknownShape || candidate.AnalyzedShape!.Architecture == entry.Architecture)
+                    && TypesCompatible(entry.InstallerType, candidate.Type)
+                    && (candidate.NestedType is null || candidate.NestedType == entry.NestedInstallerType)
+                    && (candidate.Scope is null || entry.Scope is null || candidate.Scope == entry.Scope)
+                    && (candidate.InstallerLocale is null
+                        || entry.InstallerLocale is null
+                        || candidate.InstallerLocale == entry.InstallerLocale)),
+            ];
+            if (matches.Length != 1)
+            {
+                return null;
+            }
+
+            inherited.Add(matches[0].InheritLayout(entry));
+        }
+
+        return [.. inherited];
+    }
 
     private static Candidate[] InheritSingleNeutralLayout(
         Candidate[] variants,
@@ -1649,7 +1757,8 @@ public static class AssetMappingPlanner
             IGrouping<string, Candidate>[] physicalAssets = compatibleCandidates
                 .GroupBy(candidate => GetPhysicalAssetKey(candidate.Asset), StringComparer.Ordinal)
                 .ToArray();
-            if (physicalAssets.Length == 1)
+            if (physicalAssets.Length == 1
+                && !BundleLacksArchitecture(physicalAssets[0].First().Asset, previousEntries))
             {
                 result.Add(
                     group.Key,
@@ -1665,6 +1774,17 @@ public static class AssetMappingPlanner
 
         return result;
     }
+
+    /// <summary>
+    /// A bundle manifest lists every architecture it can install, so an accepted entry for any
+    /// other architecture must be confirmed as removed instead of being carried forward.
+    /// </summary>
+    private static bool BundleLacksArchitecture(
+        DiscoveredAsset asset,
+        IEnumerable<PreviousInstallerEntry> previousEntries)
+        => asset.Analysis is { Format: DetectedInstallerFormat.MsixBundle } analysis
+            && previousEntries.Any(previous => analysis.InstallerShapes.All(
+                shape => shape.Architecture != previous.Architecture));
 
     private static HashSet<int> BuildEntryTargetedRetirements(
         AssetMappingRequest request,
