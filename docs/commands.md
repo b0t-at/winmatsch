@@ -411,7 +411,7 @@ from unchecked journal paths or bytes.
 | `--release <tag>` | Release tag or name to discover. |
 | `--urls <urls>` | Installer HTTP(S) URLs. |
 | `--release-url <urls>` | Release metadata HTTP(S) URLs. |
-| `--url <spec>` | Installer override in `url`, `url\|arch`, `url\|arch\|scope`, or `url\|arch\|scope\|displayVersion` form. Supplied components must be non-empty valid enum values. |
+| `--url <spec>` | Installer override in `url`, `url\|arch`, `url\|arch\|scope`, or `url\|arch\|scope\|displayVersion` form. Supplied components must be non-empty valid enum values. Repeat the option with the same URL for a file that serves several architectures or scopes; see [Same installer for several architectures](troubleshooting.md#same-installer-for-several-architectures). |
 | `--allow-shared-content` | Approve distinct installer URLs resolving to identical bytes. |
 
 `update` additionally accepts:

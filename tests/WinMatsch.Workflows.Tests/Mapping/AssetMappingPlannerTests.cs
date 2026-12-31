@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using WinMatsch.Analysis;
+using WinMatsch.Analysis.Dependencies;
 using WinMatsch.Core;
 using WinMatsch.Downloads;
 using WinMatsch.Rules.OverridePacks;
@@ -1593,6 +1594,180 @@ public sealed class AssetMappingPlannerTests
         Assert.All(plan.Decisions, decision => Assert.Equal(asset.DownloadUri, decision.Installer!.Url));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Distinct_same_url_architecture_overrides_map_to_matching_previous_entries(
+        bool allowStructuralRewrite)
+    {
+        DiscoveredAsset asset = UniversalInstaller("tool-setup.exe", Architecture.X64, Architecture.Arm64);
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(
+            Request([asset], SharedArchitectures(Architecture.X64, Architecture.X86, Architecture.Arm64)) with
+            {
+                AllowStructuralRewrite = allowStructuralRewrite,
+                UrlOverrides =
+                [
+                    new(asset.DownloadUri, Architecture.Arm64, null, null),
+                    new(asset.DownloadUri, Architecture.X64, null, null),
+                    new(asset.DownloadUri, Architecture.X86, null, null),
+                ],
+            });
+
+        Assert.True(plan.CanApply);
+        Assert.Equal(
+            [(0, Architecture.X64), (1, Architecture.X86), (2, Architecture.Arm64)],
+            plan.Decisions.Select(static decision =>
+                (decision.PreviousPosition!.Value, decision.Installer!.Architecture)));
+        Assert.All(plan.Decisions, decision => Assert.Equal(asset.DownloadUri, decision.Installer!.Url));
+    }
+
+    [Fact]
+    public void Same_url_architecture_overrides_select_the_archive_payload_of_their_architecture()
+    {
+        DiscoveredAsset asset = F95CheckerAsset();
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request([asset]) with
+        {
+            UrlOverrides =
+            [
+                new(asset.DownloadUri, Architecture.X64, null, null),
+                new(asset.DownloadUri, Architecture.Arm64, null, null),
+            ],
+        });
+
+        Assert.Equal(2, plan.Decisions.Length);
+        PlannedInstaller arm64 = Assert.Single(
+            plan.Decisions,
+            static decision => decision.Installer?.Architecture == Architecture.Arm64).Installer!;
+        Assert.Equal(
+            "lib/QtWebEngineProcess.exe",
+            Assert.Single(arm64.NestedInstallerFiles).RelativeFilePath);
+        PlannedInstaller x64 = Assert.Single(
+            plan.Decisions,
+            static decision => decision.Installer?.Architecture == Architecture.X64).Installer!;
+        Assert.DoesNotContain(
+            x64.NestedInstallerFiles,
+            static file => file.RelativeFilePath == "lib/QtWebEngineProcess.exe");
+    }
+
+    [Fact]
+    public void Neutral_and_concrete_same_url_overrides_remain_ambiguous()
+    {
+        DiscoveredAsset asset = UniversalInstaller("tool-setup.exe", Architecture.X64, Architecture.Arm64);
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request([asset]) with
+        {
+            UrlOverrides =
+            [
+                new(asset.DownloadUri, Architecture.Neutral, null, null),
+                new(asset.DownloadUri, Architecture.X64, null, null),
+            ],
+        });
+
+        Assert.False(plan.CanApply);
+        Assert.Contains(plan.Diagnostics, static diagnostic => diagnostic.Code == "URL_OVERRIDE_AMBIGUOUS");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_architecture_layout_is_inherited_when_payloads_confirm_it(bool allowStructuralRewrite)
+    {
+        DiscoveredAsset asset = UniversalInstaller(
+            "tool-universal-setup.exe",
+            Architecture.X64,
+            Architecture.X86,
+            Architecture.Arm64);
+
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(
+            Request([asset], SharedArchitectures(Architecture.X64, Architecture.X86, Architecture.Arm64)) with
+            {
+                AllowStructuralRewrite = allowStructuralRewrite,
+            });
+
+        Assert.True(plan.CanApply);
+        Assert.Empty(plan.UnresolvedQuestions);
+        Assert.Contains(plan.Diagnostics, static diagnostic => diagnostic.Code == "ARCH_LAYOUT_INHERITED");
+        Assert.Equal(
+            [Architecture.X64, Architecture.X86, Architecture.Arm64],
+            plan.Decisions.Select(static decision => decision.Installer!.Architecture));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_architecture_layout_is_inherited_from_a_bundle_named_after_it(bool allowStructuralRewrite)
+    {
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(
+            Request(
+                [Bundle("Tool_x64_ARM64.msixbundle", Architecture.X64, Architecture.Arm64)],
+                SharedArchitectures(InstallerType.Msix, Architecture.X64, Architecture.Arm64)) with
+            {
+                AllowStructuralRewrite = allowStructuralRewrite,
+            });
+
+        Assert.True(plan.CanApply);
+        Assert.Equal(
+            [Architecture.X64, Architecture.Arm64],
+            plan.Decisions.Select(static decision => decision.Installer!.Architecture));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_architecture_layout_stops_when_an_architecture_is_gone_or_new(bool allowStructuralRewrite)
+    {
+        DiscoveredAsset[] assets =
+        [
+            // x86 exists only in the outer stub, which is not evidence for an x86 application.
+            UniversalInstaller("tool-setup.exe", Architecture.X64, Architecture.Arm64),
+            UniversalInstaller("tool-setup.exe", Architecture.X64, Architecture.X86, Architecture.Arm64, Architecture.Arm),
+            UniversalInstaller("tool-x64-arm64-setup.exe", Architecture.X64, Architecture.X86, Architecture.Arm64),
+            Bundle("Tool_x64_x86_ARM64.msixbundle", Architecture.X64, Architecture.Arm64),
+        ];
+        foreach (DiscoveredAsset asset in assets)
+        {
+            InstallerType type = asset.Analysis!.InstallerShapes[0].InstallerType!.Value;
+            AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(
+                Request([asset], SharedArchitectures(type, Architecture.X64, Architecture.X86, Architecture.Arm64)) with
+                {
+                    AllowStructuralRewrite = allowStructuralRewrite,
+                });
+
+            Assert.False(plan.CanApply);
+            Assert.Contains(plan.UnresolvedQuestions, static question => question.Code == "ARCH_CONFLICT");
+            Assert.DoesNotContain(plan.Diagnostics, static diagnostic => diagnostic.Code == "ARCH_LAYOUT_INHERITED");
+        }
+    }
+
+    [Fact]
+    public void Bundle_without_a_previous_architecture_asks_to_confirm_its_removal()
+    {
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request(
+            [Bundle("Tool_x64.msixbundle", Architecture.X64)],
+            SharedArchitectures(InstallerType.Msix, Architecture.X64, Architecture.Arm64)));
+
+        Assert.False(plan.CanApply);
+        AssetMappingQuestion question = Assert.Single(plan.UnresolvedQuestions);
+        Assert.Equal("MAP_REMOVED", question.Code);
+        Assert.Equal(1, question.PreviousPosition);
+    }
+
+    [Fact]
+    public void Shared_architecture_layout_is_not_inherited_with_a_second_asset()
+    {
+        AssetMappingPlan plan = AssetMappingPlanner.CreatePlan(Request(
+            [
+                UniversalInstaller("tool-setup.exe", Architecture.X64, Architecture.Arm64),
+                UniversalInstaller("tool-other-setup.exe", Architecture.X64, Architecture.Arm64),
+            ],
+            SharedArchitectures(Architecture.X64, Architecture.Arm64)));
+
+        Assert.False(plan.CanApply);
+        Assert.Contains(plan.UnresolvedQuestions, static question => question.Code == "ARCH_CONFLICT");
+    }
+
     [Fact]
     public void Duplicate_or_conflicting_same_url_override_tuples_remain_ambiguous()
     {
@@ -1607,7 +1782,7 @@ public sealed class AssetMappingPlannerTests
             UrlOverrides =
             [
                 x86User,
-                new(asset.DownloadUri, Architecture.X64, Scope.User, null),
+                new(asset.DownloadUri, null, Scope.User, null),
             ],
         });
         AssetMappingPlan conflictingMetadata = AssetMappingPlanner.CreatePlan(Request([asset]) with
@@ -2325,6 +2500,60 @@ public sealed class AssetMappingPlannerTests
                         Architecture = architecture,
                         InstallerType = type,
                     },
+                ],
+            },
+        };
+    }
+
+    private static ImmutableArray<PreviousInstallerEntry> SharedArchitectures(params Architecture[] architectures)
+        => SharedArchitectures(InstallerType.Inno, architectures);
+
+    private static ImmutableArray<PreviousInstallerEntry> SharedArchitectures(
+        InstallerType type,
+        params Architecture[] architectures)
+        =>
+        [
+            .. architectures.Select((architecture, index) =>
+                Previous(index, "https://example.test/1.0.0/tool-shared.exe", architecture, type)),
+        ];
+
+    private static DiscoveredAsset UniversalInstaller(string name, params Architecture[] payloads)
+    {
+        DiscoveredAsset asset = Asset(name, InstallerType.Inno, Architecture.X86);
+        return asset with
+        {
+            Analysis = asset.Analysis! with
+            {
+                Format = DetectedInstallerFormat.InnoSetup,
+                InstallerShapes = [new() { InstallerType = InstallerType.Inno }],
+                PayloadEvidence =
+                [
+                    new(name, Architecture.X86, DependencyEvidenceStatus.Ambiguous, ["outer-stub-only:InnoSetup"]),
+                    .. payloads.Select(static (architecture, index) => new PayloadPathEvidence(
+                        $"inno-payload/{index}.exe",
+                        architecture,
+                        DependencyEvidenceStatus.Absent,
+                        ["inno:embedded-pe"])),
+                ],
+            },
+        };
+    }
+
+    private static DiscoveredAsset Bundle(string name, params Architecture[] architectures)
+    {
+        DiscoveredAsset asset = Asset(name, InstallerType.Msix, Architecture.X64);
+        return asset with
+        {
+            Analysis = asset.Analysis! with
+            {
+                Format = DetectedInstallerFormat.MsixBundle,
+                InstallerShapes =
+                [
+                    .. architectures.Select(static architecture => new AnalyzedInstallerShape
+                    {
+                        Architecture = architecture,
+                        InstallerType = InstallerType.Msix,
+                    }),
                 ],
             },
         };

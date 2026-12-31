@@ -445,4 +445,12 @@ public sealed record PayloadPathEvidence(
     string Path,
     Architecture? Architecture,
     DependencyEvidenceStatus Status,
-    ImmutableArray<string> Signals);
+    ImmutableArray<string> Signals)
+{
+    /// <summary>
+    /// Whether this is only the self-extracting stub around the real payload. Its architecture
+    /// says nothing about what the installer can install.
+    /// </summary>
+    internal bool IsOuterStub => Signals.Any(static signal =>
+        signal.StartsWith("outer-stub-only:", StringComparison.Ordinal));
+}
