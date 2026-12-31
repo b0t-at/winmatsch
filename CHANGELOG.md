@@ -13,6 +13,10 @@ minor versions may contain breaking changes).
   not MSI, WiX or Burn. electron-builder registers its uninstall key without
   braces, so an update whose installer could not be analyzed shipped a code
   that does not exist on the user's machine.
+- Duplicate detection no longer stops with `GH2034` when more than about 2,700
+  pull requests are open upstream (#24). A new version skips the extra requests
+  for pull requests that rename files, and the limit for the remaining ones
+  grows with the number of open pull requests.
 
 ## [0.9.3] - 2026-12-22
 

@@ -839,7 +839,10 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
                     && (IsContentFallbackCandidate(
                         plan.Request.UpstreamRepository,
                         current)
-                    || (HasCurrentChangedFiles(plan.Request.UpstreamRepository, current)
+                    || (HasCurrentChangedFiles(
+                            plan.Request.UpstreamRepository,
+                            current,
+                            plannedPaths.MayExistInBase)
                         && ContainsTargetPath(
                         GetCachedChangedFiles(plan.Request.UpstreamRepository, current),
                         plannedPaths))))
@@ -862,7 +865,10 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
             PullRequestInfo[] missing =
             [
                 .. currentByNumber.Values.Where(current =>
-                    !HasCurrentChangedFiles(plan.Request.UpstreamRepository, current)
+                    !HasCurrentChangedFiles(
+                            plan.Request.UpstreamRepository,
+                            current,
+                            plannedPaths.MayExistInBase)
                     && !IsContentFallbackCandidate(
                         plan.Request.UpstreamRepository,
                         current)),
@@ -967,6 +973,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
             await EnsureChangedFilesAsync(
             plan.Request.UpstreamRepository,
             openPullRequests,
+            plannedPaths.MayExistInBase,
             cancellationToken).ConfigureAwait(false);
         foreach (PullRequestInfo pullRequest in openPullRequests.OrderBy(static item => item.Number))
         {
@@ -1074,7 +1081,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
             .. plan.Request.LocalPlan.FileChanges.Where(change =>
                 change.RepositoryPath.StartsWith(targetPrefix, StringComparison.Ordinal)),
         ];
-        IReadOnlySet<string> targetPaths = new ManifestPathSet(plan);
+        var targetPaths = new ManifestPathSet(plan);
         bool requiresContentFallback = IsContentFallbackCandidate(
             plan.Request.UpstreamRepository,
             pullRequest);
@@ -1085,6 +1092,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
                 await EnsureChangedFilesAsync(
                 plan.Request.UpstreamRepository,
                 [pullRequest],
+                targetPaths.MayExistInBase,
                 cancellationToken).ConfigureAwait(false);
             PullRequestInfo changedFilesIdentity = currentPullRequests[pullRequest.Number];
             if (!HasSamePullRequestIdentity(changedFilesIdentity, pullRequest))
@@ -1212,7 +1220,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
         GetPathScreeningSnapshotsAsync(
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
-            IReadOnlySet<string> plannedPaths,
+            ManifestPathSet plannedPaths,
             int maximumMatches,
             CancellationToken cancellationToken)
     {
@@ -1222,6 +1230,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
                 repository,
                 pullRequests,
                 plannedPaths,
+                plannedPaths.MayExistInBase,
                 maximumMatches,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -1242,7 +1251,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
 
     private static bool ContainsTargetPath(
         IReadOnlyList<PullRequestChangedFile> files,
-        IReadOnlySet<string> plannedPaths)
+        ManifestPathSet plannedPaths)
         => files.Any(file =>
             plannedPaths.Contains(file.Path)
             || (file.PreviousPath is not null && plannedPaths.Contains(file.PreviousPath)));
@@ -1337,6 +1346,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
     private async Task<IReadOnlyDictionary<long, PullRequestInfo>> EnsureChangedFilesAsync(
         RepositoryCoordinates repository,
         IReadOnlyList<PullRequestInfo> pullRequests,
+        bool requirePreviousPaths,
         CancellationToken cancellationToken)
     {
         var currentByNumber = pullRequests
@@ -1348,7 +1358,7 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
         [
             .. currentByNumber.Values
                 .Where(pullRequest =>
-                    !HasCurrentChangedFiles(repository, pullRequest)
+                    !HasCurrentChangedFiles(repository, pullRequest, requirePreviousPaths)
                     && !IsContentFallbackCandidate(repository, pullRequest)),
         ];
         if (missing.Length == 0)
@@ -1520,12 +1530,19 @@ public sealed class GitHubPullRequestManifestEvidenceProvider(IGitHubRepositoryC
 
     private bool HasCurrentChangedFiles(
         RepositoryCoordinates repository,
-        PullRequestInfo pullRequest)
+        PullRequestInfo pullRequest,
+        bool requirePreviousPaths)
     {
         var key = CreateChangedFilesCacheKey(repository, pullRequest);
         return _changedFilesCache.TryGetValue(key, out ChangedFilesCacheEntry? cached)
             && string.Equals(cached.NodeId, pullRequest.NodeId, StringComparison.Ordinal)
-            && string.Equals(cached.BaseSha, pullRequest.BaseSha, StringComparison.Ordinal);
+            && string.Equals(cached.BaseSha, pullRequest.BaseSha, StringComparison.Ordinal)
+            // Screening for a plan that only adds files caches renames without their source path.
+            && (!requirePreviousPaths
+                || !cached.Files.Any(static file =>
+                    file.PreviousPath is null
+                    && file.Status is
+                        PullRequestFileStatus.Renamed or PullRequestFileStatus.Copied));
     }
 
     private IReadOnlyList<PullRequestChangedFile> GetCachedChangedFiles(
@@ -1692,11 +1709,16 @@ internal sealed class ManifestPathSet : IReadOnlySet<string>
     {
         ArgumentNullException.ThrowIfNull(plan);
         string targetPrefix = plan.PackageVersionDirectory + "/";
+        WorkflowFileChange[] changes =
+        [
+            .. plan.Request.LocalPlan.FileChanges.Where(change =>
+                change.RepositoryPath.StartsWith(targetPrefix, StringComparison.Ordinal)),
+        ];
         _exact = new HashSet<string>(
-            plan.Request.LocalPlan.FileChanges
-                .Where(change => change.RepositoryPath.StartsWith(targetPrefix, StringComparison.Ordinal))
-                .Select(static change => change.RepositoryPath),
+            changes.Select(static change => change.RepositoryPath),
             StringComparer.Ordinal);
+        MayExistInBase = changes.Any(static change =>
+            change.ExpectedState != ExpectedFileState.Absent);
         _fileNames = new HashSet<string>(
             _exact.Select(path => path[targetPrefix.Length..]),
             StringComparer.Ordinal);
@@ -1706,6 +1728,12 @@ internal sealed class ManifestPathSet : IReadOnlySet<string>
     }
 
     public int Count => _exact.Count;
+
+    /// <summary>
+    /// Whether the plan changes or deletes a file that is already in the base branch. If not, no
+    /// open pull request can move a planned path away.
+    /// </summary>
+    public bool MayExistInBase { get; }
 
     public bool Contains(string item)
     {

@@ -17,7 +17,11 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
     private const int MaximumRestPullRequestFileFallbackPullRequests = 64;
     private const int MaximumRestPullRequestFileFallbackPages = 64;
     private const int MaximumTruncatedPullRequestFileFallbacks = 16;
-    private const int MaximumPathScreeningRestCompletions = 64;
+    // Path screening covers the whole open pull-request population, so its completion bound scales
+    // with the number of screened pull requests. About 2.4% of the open winget-pkgs pull requests
+    // contain a rename or copy; one in ten leaves room without allowing unbounded requests.
+    private const int MinimumPathScreeningRestCompletionBound = 64;
+    private const int PathScreeningPullRequestsPerRestCompletion = 10;
     private const int MaximumPullRequestTextSearchResults = 100;
     private const int MaximumCodeSearchResults = 100;
     private const int MaximumCodeSearchTermLength = 128;
@@ -1196,6 +1200,7 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
                 repository,
                 pullRequests,
                 targetPaths: null,
+                targetPathsMayExistInBase: true,
                 pullRequests.Count,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -1231,6 +1236,7 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
             IReadOnlySet<string> paths,
+            bool pathsMayExistInBase,
             int maximumMatches,
             CancellationToken cancellationToken = default)
     {
@@ -1258,6 +1264,7 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
                 repository,
                 pullRequests,
                 paths,
+                pathsMayExistInBase,
                 maximumMatches,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -1274,6 +1281,7 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
             RepositoryCoordinates repository,
             IReadOnlyList<PullRequestInfo> pullRequests,
             IReadOnlySet<string>? targetPaths,
+            bool targetPathsMayExistInBase,
             int maximumMatches,
             CancellationToken cancellationToken)
     {
@@ -1418,10 +1426,13 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
                             file!.Path,
                             Status: ParseGraphQlPullRequestFileStatus(file.ChangeType))),
                 ];
+                // GraphQL reports the destination of a rename or copy but not its source. The source
+                // can only be a target path when that path already exists in the base branch.
                 bool requiresRestCompletion = node.Files.PageInfo.HasNextPage
                     || node.Files.TotalCount != files.Length
-                    || files.Any(static file => file.Status is
-                        PullRequestFileStatus.Renamed or PullRequestFileStatus.Copied);
+                    || (targetPathsMayExistInBase
+                        && files.Any(static file => file.Status is
+                            PullRequestFileStatus.Renamed or PullRequestFileStatus.Copied));
                 if (targetPaths is not null
                     && !requiresRestCompletion
                     && ContainsTargetPath(files, targetPaths))
@@ -1461,7 +1472,9 @@ public sealed class GitHubRepositoryClient : IGitHubRepositoryClient
 
         int maximumRestCompletions = targetPaths is null
             ? MaximumTruncatedPullRequestFileFallbacks
-            : MaximumPathScreeningRestCompletions;
+            : Math.Max(
+                MinimumPathScreeningRestCompletionBound,
+                pullRequests.Count / PathScreeningPullRequestsPerRestCompletion);
         if (restCompletions.Count > maximumRestCompletions)
         {
             throw new GitHubApiException(
