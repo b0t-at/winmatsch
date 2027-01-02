@@ -10,6 +10,13 @@ entries by hand; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests). Entries
 up to 0.9.3 were written by hand in the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.9.5](https://github.com/b0t-at/winmatsch/compare/v0.9.4...v0.9.5) (2027-01-02)
+
+
+### Bug Fixes
+
+* **update:** refresh the UpgradeCode in top-level ARP entries ([#116](https://github.com/b0t-at/winmatsch/issues/116)) ([7b7e0f5](https://github.com/b0t-at/winmatsch/commit/7b7e0f566bfaf9a402b4a54030b14e0fc3982759))
+
 ## [0.9.4](https://github.com/b0t-at/winmatsch/compare/v0.9.3...v0.9.4) (2026-12-31)
 
 
